@@ -54,7 +54,13 @@ mais seulement depuis le serveur lui-même (secours, tunnel SSH).
 
 ## Importer un serveur existant
 
-Onglet Serveurs → **Importer un serveur** : liste les conteneurs `itzg/minecraft-server` créés hors du panel. Leur dossier ou volume
+Onglet Serveurs → **Importer un serveur**, trois sources :
+
+- **Depuis mon PC** : un dossier de serveur (ou de monde) ou une archive `.zip` / `.tar.gz`. Les fichiers sont copiés dans un
+  nouveau volume `mc-data-<nom>`. Limite : `PANEL_MAX_IMPORT_MB` (8192 Mo par défaut) ; il faut de la place libre sur le disque.
+- **Dossier du serveur** : choisis un dossier déjà présent sur la machine (sous `/home`, `/srv`, `/opt`, `/root`, `/mnt`, `/media`
+  ou `/var/lib/docker/volumes`) ; le serveur l'utilise directement.
+- **Conteneurs Docker** : liste les conteneurs `itzg/minecraft-server` créés hors du panel. Leur dossier ou volume
 `/data` et leurs réglages (type, version détectée, mémoire, port, limites, hostname) sont repris. L'ancien conteneur est arrêté,
 son redémarrage automatique désactivé, puis renommé `…-avant-import` ; supprime-le (`docker rm`) quand tu as vérifié le nouveau.
 Les autres montages et ports (RCON, plugins vocaux…) ne sont pas repris. Si l'ancien serveur est géré par docker compose,

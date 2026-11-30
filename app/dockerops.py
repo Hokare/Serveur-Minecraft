@@ -254,7 +254,7 @@ class Manager:
                 raise PanelError(409, f"Le serveur « {other['name']} » est déjà le serveur par défaut du routeur : "
                                       "décoche-le d'abord sur ce serveur.")
 
-    def create_server(self, spec: ServerSpec) -> dict:
+    def create_server(self, spec: ServerSpec, start: bool = True) -> dict:
         if spec.env.get("EULA", "").upper() != "TRUE":
             raise PanelError(400, "Tu dois accepter l'EULA Minecraft (EULA=TRUE).")
         self.check_route_conflicts(spec)
@@ -267,7 +267,8 @@ class Manager:
         self.ensure_image(SERVER_IMAGE, spec.image_tag)
         try:
             c = self.client.containers.create(**self._server_kwargs(spec))
-            c.start()
+            if start:
+                c.start()
         except APIError as exc:
             raise PanelError(500, exc.explanation or str(exc)) from exc
         c.reload()

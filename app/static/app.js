@@ -855,10 +855,124 @@ async function liveServer() {
 }
 
 /* ---------------------------------------------------------------- Import de serveurs existants */
-async function mountImport() {
-  $('#main').innerHTML = `<div class="page-head"><h2>Importer un serveur existant</h2><span class="grow"></span>
-      <button class="btn" data-nav="import">${ic('refresh')} Actualiser</button></div>
-    <p class="hint" style="margin:-8px 0 18px">Conteneurs <b>itzg/minecraft-server</b> créés en dehors du panel. Le monde et les réglages sont repris ;
+const IMPORT_SOURCES = [['pc', 'Depuis mon PC'], ['folder', 'Dossier du serveur'], ['docker', 'Conteneurs Docker']];
+
+function mountImport() {
+  S.importSource = S.importSource || 'pc';
+  $('#main').innerHTML = `<div class="page-head"><h2>Importer un serveur existant</h2></div>
+    <div class="seg" style="margin-bottom:18px">${IMPORT_SOURCES.map(([k, l]) =>
+      `<button class="seg-btn ${k === S.importSource ? 'on' : ''}" data-act="import-source" data-source="${k}">${l}</button>`).join('')}</div>
+    <div id="import-body"></div>`;
+  if (S.importSource === 'pc') mountImportPc();
+  else if (S.importSource === 'folder') loadBrowse('');
+  else loadCandidates();
+}
+
+function mountImportPc() {
+  $('#import-body').innerHTML = `
+    <div class="card dropzone"><b>Choisis ton serveur sur ton ordinateur</b>
+      <p class="hint" style="margin:6px 0 14px">Le <b>dossier</b> du serveur (avec server.properties) ou d'un monde (avec level.dat), ou une <b>archive</b> .zip / .tar.gz.
+        Les fichiers sont copiés sur la machine ; ton original n'est pas modifié. Arrête l'ancien serveur avant de copier.</p>
+      <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+        <label class="btn primary">${ic('folder')} Choisir un dossier<input type="file" id="pc-folder" webkitdirectory directory multiple hidden></label>
+        <label class="btn">${ic('download')} Choisir une archive<input type="file" id="pc-archive" accept=".zip,.tar,.tar.gz,.tgz" hidden></label>
+      </div>
+      <div id="pc-progress" style="margin-top:14px"></div></div>
+    <div id="import-form-box"></div>`;
+}
+
+const importName = (text) => (text || 'serveur').toLowerCase().replace(/\.(zip|tar\.gz|tgz|tar)$/, '')
+  .replace(/[^a-z0-9_-]+/g, '-').replace(/^[-_]+|[-_]+$/g, '').slice(0, 31) || 'serveur';
+
+async function pcUpload(fileList, isArchive) {
+  const files = [...fileList].filter((f) => !/(^|\/)(cache|crash-reports)\//.test(f.webkitRelativePath || ''));
+  const box = $('#pc-progress');
+  if (!files.length || !box) return;
+  $('#import-form-box').innerHTML = '';
+  if (S.uploadId) api(`/import/upload/${S.uploadId}`, { method: 'DELETE' }).catch(() => {});
+  const total = files.reduce((n, f) => n + f.size, 0);
+  let sent = 0, count = 0, failed = null;
+  const show = (text) => {
+    if ($('#pc-progress')) $('#pc-progress').innerHTML = `<div class="notice"><span class="spin"></span> ${esc(text)}</div>
+      <div class="bar"><i style="width:${total ? Math.round((sent / total) * 100) : 0}%"></i></div>`;
+  };
+  try {
+    const { id } = await api('/import/upload', { method: 'POST' });
+    S.uploadId = id;
+    const queue = [...files];
+    const worker = async () => {
+      while (queue.length && !failed) {
+        const file = queue.shift();
+        const rel = isArchive ? file.name : (file.webkitRelativePath || file.name);
+        const res = await fetch(`/api/import/upload/${id}/file?path=${encodeURIComponent(rel)}`,
+          { method: 'PUT', headers: { 'X-Requested-With': 'mc-panel', 'Content-Type': 'application/octet-stream' }, body: file });
+        if (!res.ok) {
+          let msg = res.statusText;
+          try { msg = (await res.json()).detail; } catch { /* corps non JSON */ }
+          throw new Error(`${rel} : ${msg}`);
+        }
+        sent += file.size; count++;
+        show(`Envoi… ${count}/${files.length} fichier(s) · ${fmtBytes(sent)} / ${fmtBytes(total)}`);
+      }
+    };
+    show('Envoi en cours… ne ferme pas la page.');
+    await Promise.all([worker(), worker(), worker()].map((p) => p.catch((e) => { failed = failed || e; })));
+    if (failed) throw failed;
+    show('Analyse des fichiers…');
+    const info = await api(`/import/upload/${id}/analyze`, { method: 'POST' });
+    if (!$('#import-form-box')) return;
+    box.innerHTML = `<div class="notice">${info.files} fichier(s) reçus (${fmtBytes(info.size)}) — ${info.kind === 'world' ? 'monde seul' : 'serveur complet'} détecté.</div>`;
+    const top = isArchive ? files[0].name : (files[0].webkitRelativePath || '').split('/')[0];
+    showImportForm({ source: 'pc', name: importName(info.root && info.root !== '.' ? info.root.split('/').pop() : top), type: info.type, version: info.version,
+      note: info.kind === 'world' ? 'Seul le monde a été trouvé : il sera placé dans un nouveau serveur (dossier « world »).' : 'Les fichiers seront copiés dans un nouveau volume Docker.' });
+  } catch (e) {
+    if (box) box.innerHTML = `<div class="banner">${esc(e.message)}</div>`;
+  }
+}
+
+async function loadBrowse(path) {
+  const box = $('#import-body');
+  if (!box) return;
+  S.browsePath = path;
+  box.innerHTML = '<div class="card"><div class="empty">Chargement…</div></div>';
+  let data;
+  try { data = await api(`/import/browse?path=${encodeURIComponent(path)}`); } catch (e) { box.innerHTML = `<div class="banner">${esc(e.message)}</div><button class="btn" data-act="browse" data-path="">Revenir au début</button>`; return; }
+  if (S.view !== 'import' || S.importSource !== 'folder' || S.browsePath !== path) return;
+  let acc = '';
+  const crumbs = data.path.split('/').filter(Boolean).map((p) => { acc += `/${p}`; return `<span class="crumb-sep">›</span><button class="crumb" data-act="browse" data-path="${esc(acc)}">${esc(p)}</button>`; }).join('');
+  box.innerHTML = `
+    <div class="crumbs" style="margin:0 0 12px"><button class="crumb" data-act="browse" data-path="">Machine</button>${crumbs}</div>
+    ${data.server ? `<div class="notice" style="margin-bottom:12px"><span><b>Dossier de serveur détecté</b> (${esc(data.server.type)}${data.server.version ? ` ${esc(data.server.version)}` : ''}).</span>
+      <button class="btn primary" data-act="use-folder" data-type="${esc(data.server.type)}" data-version="${esc(data.server.version || '')}" style="margin-left:auto">Utiliser ce dossier</button></div>` : ''}
+    <div class="card fs-card"><table class="fs-table"><tbody>
+      ${data.path ? `<tr class="click" data-act="browse" data-path="${esc(data.parent || '')}"><td><span class="fs-name">${ic('up', 18)} <span>..</span></span></td></tr>` : ''}
+      ${data.dirs.map((d) => `<tr><td><button class="fs-name" data-act="browse" data-path="${esc(data.path ? `${data.path}/${d}` : d)}">${ic('folder', 18)} <span>${esc(d)}</span></button></td></tr>`).join('')}
+    </tbody></table>${data.dirs.length ? '' : '<div class="empty">Aucun sous-dossier.</div>'}</div>
+    <div id="import-form-box"></div>`;
+}
+
+function showImportForm({ source, name, type, version, note, path }) {
+  const box = $('#import-form-box');
+  if (!box) return;
+  const types = ['VANILLA', 'PAPER', 'PURPUR', 'FOLIA', 'SPIGOT', 'BUKKIT', 'FABRIC', 'QUILT', 'FORGE', 'NEOFORGE'];
+  box.innerHTML = `<div class="card import-card" id="new-import" data-source="${source}" data-path="${esc(path || '')}" style="margin-top:16px">
+    <div class="banner calm">${esc(note)}</div>
+    <div class="fields">
+      <div class="field"><label>Nom du serveur <span class="req">*</span></label><input data-n="name" value="${esc(name)}" maxlength="31"></div>
+      <div class="field"><label>Type <span class="req">*</span></label><select data-n="type">${types.map((t) => `<option ${t === type ? 'selected' : ''}>${t}</option>`).join('')}</select>
+        <span class="hint">Détecté d'après les fichiers : vérifie.</span></div>
+      <div class="field"><label>Version de Minecraft <span class="req">*</span></label><input data-n="version" value="${esc(version || '')}" placeholder="ex. 1.20.4">
+        <span class="hint">${version ? 'Détectée dans les journaux : vérifie.' : 'Non détectée : indique la version du monde, une version différente peut l\'abîmer.'}</span></div>
+      <div class="field"><label>Mémoire <span class="req">*</span></label><input data-n="memory" value="2G"></div>
+    </div>
+    <label class="check" style="margin-top:12px"><input type="checkbox" data-n="start"> Démarrer tout de suite après l'import</label>
+    <label class="check" style="margin-top:8px"><input type="checkbox" data-n="eula"> J'accepte l'<a href="https://www.minecraft.net/en-us/eula" target="_blank" rel="noopener">EULA de Minecraft</a> <span class="req">*</span></label>
+    <div style="margin-top:14px"><button class="btn primary" data-act="new-import">${ic('download')} Créer le serveur</button></div></div>`;
+  box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+async function loadCandidates() {
+  $('#import-body').innerHTML = `<p class="hint" style="margin:0 0 14px">Conteneurs <b>itzg/minecraft-server</b> créés en dehors du panel. Le monde et les réglages sont repris ;
       l'ancien conteneur est arrêté et conservé (renommé « …-avant-import ») pour pouvoir revenir en arrière.</p>
     <div id="import-list"><div class="empty">Recherche…</div></div>`;
   let candidates;
@@ -1093,6 +1207,28 @@ async function watchUpdate() {
 }
 
 const ACTIONS = {
+  'import-source': (btn) => { S.importSource = btn.dataset.source; mountImport(); },
+  browse: (btn) => loadBrowse(btn.dataset.path),
+  'use-folder': (btn) => showImportForm({ source: 'folder', path: S.browsePath, name: importName(S.browsePath.split('/').pop()), type: btn.dataset.type, version: btn.dataset.version,
+    note: `Le serveur utilisera directement le dossier ${S.browsePath}. Minecraft en deviendra propriétaire ; aucun autre serveur ne doit l'utiliser en même temps.` }),
+  'new-import': async (btn) => {
+    const card = $('#new-import'), field = (k) => card.querySelector(`[data-n="${k}"]`);
+    const body = { name: field('name').value.trim(), type: field('type').value, version: field('version').value.trim(),
+      memory: field('memory').value.trim(), eula: field('eula').checked, start: field('start').checked };
+    if (!/^[a-z0-9][a-z0-9_-]{0,30}$/.test(body.name)) { toast('Nom invalide (a-z, 0-9, - et _).', true); return; }
+    if (!body.version) { toast('Indique la version du monde.', true); return; }
+    if (!body.eula) { toast('Accepte l\'EULA de Minecraft pour continuer.', true); return; }
+    const fromFolder = card.dataset.source === 'folder';
+    if (fromFolder) body.path = card.dataset.path;
+    btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Création… (la copie peut prendre plusieurs minutes)';
+    try {
+      const r = await api(fromFolder ? '/import/folder' : `/import/upload/${S.uploadId}/finish`, { method: 'POST', body });
+      if (!fromFolder) S.uploadId = null;
+      toast(`Serveur « ${r.name} » importé`);
+      S.ov = await api('/overview');
+      go('server', r.name, r.started ? 'perf' : 'backups');
+    } catch (e) { toast(e.message, true); btn.disabled = false; btn.innerHTML = `${ic('download')} Créer le serveur`; }
+  },
   'do-import': async (btn) => {
     const card = btn.closest('.import-card');
     const field = (k) => card.querySelector(`[data-i="${k}"]`);
@@ -1327,6 +1463,8 @@ const ACTIONS = {
 document.addEventListener('change', (e) => {
   if (e.target.id === 'file-input') { uploadFiles(e.target.files); e.target.value = ''; }
   if (e.target.id === 'fs-upload') { fsUpload(e.target.files); e.target.value = ''; }
+  if (e.target.id === 'pc-folder') { pcUpload(e.target.files, false); e.target.value = ''; }
+  if (e.target.id === 'pc-archive') { pcUpload(e.target.files, true); e.target.value = ''; }
 });
 ['dragover', 'dragleave', 'drop'].forEach((type) => document.addEventListener(type, (e) => {
   const zone = e.target.closest?.('#dropzone, #fs-body');

@@ -154,5 +154,18 @@ class ImportBody(BaseModel):
     start: bool = False
 
 
+class NewImportBody(BaseModel):
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,30}$")
+    type: Literal["VANILLA", "PAPER", "PURPUR", "FOLIA", "SPIGOT", "BUKKIT", "FABRIC", "QUILT", "FORGE", "NEOFORGE"]
+    version: str = Field(default="LATEST", max_length=40)
+    memory: str = Field(default="2G", pattern=r"^\d+[KkMmGg]?$")
+    eula: bool = False
+    start: bool = False
+
+
+class FolderImportBody(NewImportBody):
+    path: str = Field(min_length=1, max_length=1024)
+
+
 class CommandBody(BaseModel):
     command: str = Field(min_length=1, max_length=500)

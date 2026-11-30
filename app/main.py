@@ -17,9 +17,10 @@ from .backups import Backups
 from .files import FileManager
 from .importer import Importer
 from .dockerops import ROUTER_IMAGE, SERVER_IMAGE, Manager, PanelError
-from .models import (AccountUpdate, CommandBody, FileCreate, FileRename, FileWrite, ImportBody, PlayerBody,
-                     RouterSpec, ServerSpec)
+from .models import (AccountUpdate, CommandBody, FileCreate, FileRename, FileWrite, FolderImportBody, ImportBody,
+                     NewImportBody, PlayerBody, RouterSpec, ServerSpec)
 from .monitor import ROUTER_KEY, Monitor, host_stats
+from .uploads import MAX_FILES, MAX_TOTAL, Uploads
 
 log = logging.getLogger("mc-panel")
 
@@ -35,6 +36,7 @@ monitor = Monitor(manager)
 backups = Backups(manager)
 fsm = FileManager(manager)
 importer = Importer(manager)
+uploads = Uploads(manager, backups)
 
 
 @asynccontextmanager
@@ -270,6 +272,59 @@ def import_candidates():
 @app.post("/api/import")
 def import_server(body: ImportBody):
     return importer.run(body.id, body.name, body.version, body.eula, body.start)
+
+
+@app.post("/api/import/upload")
+def upload_start():
+    return {"id": uploads.start()}
+
+
+@app.put("/api/import/upload/{session}/file")
+async def upload_file_part(session: str, path: str, request: Request):
+    """Un fichier envoyé depuis le PC (corps brut), écrit au fil de l'eau sur le disque."""
+    target = await run_in_threadpool(uploads.target, session, path)
+    used, count = uploads.totals(session)
+    limit = MAX_TOTAL - used
+    if count >= MAX_FILES:
+        raise PanelError(413, "Trop de fichiers.")
+    written = 0
+    try:
+        with open(target, "wb") as handle:
+            async for chunk in request.stream():
+                written += len(chunk)
+                if written > limit:
+                    raise PanelError(413, f"Import trop gros (limite {MAX_TOTAL // 1024 // 1024} Mo).")
+                handle.write(chunk)
+    except OSError as exc:
+        raise PanelError(500, f"Écriture impossible (disque plein ?) : {exc}") from exc
+    uploads.account(session, written)
+    return {"ok": True}
+
+
+@app.post("/api/import/upload/{session}/analyze")
+def upload_analyze(session: str):
+    return uploads.analyze(session)
+
+
+@app.post("/api/import/upload/{session}/finish")
+def upload_finish(session: str, body: NewImportBody):
+    return uploads.finish(session, body.name, body.type, body.version, body.memory, body.eula, body.start)
+
+
+@app.delete("/api/import/upload/{session}")
+def upload_cancel(session: str):
+    uploads.cancel(session)
+    return {"ok": True}
+
+
+@app.get("/api/import/browse")
+def import_browse(path: str = ""):
+    return uploads.browse(path)
+
+
+@app.post("/api/import/folder")
+def import_folder(body: FolderImportBody):
+    return uploads.from_folder(body.path, body.name, body.type, body.version, body.memory, body.eula, body.start)
 
 
 # --------------------------------------------------------------------------- routeur
