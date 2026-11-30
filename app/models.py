@@ -44,6 +44,7 @@ class ServerSpec(BaseModel):
     host_port: int | None = Field(default=None, ge=1, le=65535)
     router_default: bool = False        # serveur par défaut de mc-router
     data_path: str | None = None        # dossier hôte (sinon volume nommé)
+    data_volume: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")  # volume existant (import)
     restart: RestartPolicy = "unless-stopped"
     access_mode: Literal["none", "whitelist", "blacklist"] = "none"   # contrôle d'accès des joueurs
     env: dict[str, str] = Field(default_factory=dict)
@@ -143,6 +144,14 @@ class FileCreate(BaseModel):
 class FileRename(BaseModel):
     path: str = Field(min_length=1, max_length=1024)
     new_name: str = Field(min_length=1, max_length=255)
+
+
+class ImportBody(BaseModel):
+    id: str = Field(min_length=1, max_length=128)
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,30}$")
+    version: str = Field(default="LATEST", max_length=40)
+    eula: bool = False
+    start: bool = False
 
 
 class CommandBody(BaseModel):

@@ -216,7 +216,7 @@ class Manager:
             labels["mc-router.network"] = NETWORK
             if spec.router_default:
                 labels["mc-router.default"] = "true"
-        source = spec.data_path or f"mc-data-{spec.name}"
+        source = spec.data_path or spec.data_volume or f"mc-data-{spec.name}"
         kwargs: dict = dict(
             image=f"{SERVER_IMAGE}:{spec.image_tag}",
             name=self.cname(spec.name),
@@ -278,6 +278,10 @@ class Manager:
         on le recrée à l'identique (même volume), puis on le redémarre s'il tournait."""
         old = self._get(name)
         spec.name = name
+        previous = self._spec_of(old)
+        if previous is not None:
+            # L'emplacement des données ne change jamais : sinon le serveur redémarrerait sur un monde vide.
+            spec.data_path, spec.data_volume = previous.data_path, previous.data_volume
         if spec.env.get("EULA", "").upper() != "TRUE":
             raise PanelError(400, "EULA=TRUE est requis.")
         self.check_route_conflicts(spec)
@@ -332,7 +336,7 @@ class Manager:
             pass
         try:
             c.remove(force=True)
-            if remove_data and spec and not spec.data_path:
+            if remove_data and spec and not spec.data_path and not spec.data_volume:   # données importées : conservées
                 try:
                     self.client.volumes.get(f"mc-data-{name}").remove()
                 except NotFound:

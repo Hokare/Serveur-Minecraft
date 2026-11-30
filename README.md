@@ -52,6 +52,14 @@ Variables facultatives : `PANEL_HTTPS_PORT` (port d'écoute, 443 par défaut ; m
 `https://IP:8443`) et `PANEL_BIND` (n'écouter que sur l'IP locale du serveur). Le port `127.0.0.1:8080` en HTTP reste ouvert,
 mais seulement depuis le serveur lui-même (secours, tunnel SSH).
 
+## Importer un serveur existant
+
+Onglet Serveurs → **Importer un serveur** : liste les conteneurs `itzg/minecraft-server` créés hors du panel. Leur dossier ou volume
+`/data` et leurs réglages (type, version détectée, mémoire, port, limites, hostname) sont repris. L'ancien conteneur est arrêté,
+son redémarrage automatique désactivé, puis renommé `…-avant-import` ; supprime-le (`docker rm`) quand tu as vérifié le nouveau.
+Les autres montages et ports (RCON, plugins vocaux…) ne sont pas repris. Si l'ancien serveur est géré par docker compose,
+retire-le de ce fichier. Les données importées ne sont jamais effacées par le bouton « Supprimer ».
+
 ## Sauvegardes et changements risqués
 
 - Onglet **Sauvegardes** d'un serveur : créer, télécharger, restaurer, supprimer. Une sauvegarde est une archive `.tar.gz`

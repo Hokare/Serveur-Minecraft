@@ -15,9 +15,10 @@ from . import system
 from .auth import AuthStore
 from .backups import Backups
 from .files import FileManager
+from .importer import Importer
 from .dockerops import ROUTER_IMAGE, SERVER_IMAGE, Manager, PanelError
-from .models import (AccountUpdate, CommandBody, FileCreate, FileRename, FileWrite, PlayerBody, RouterSpec,
-                     ServerSpec)
+from .models import (AccountUpdate, CommandBody, FileCreate, FileRename, FileWrite, ImportBody, PlayerBody,
+                     RouterSpec, ServerSpec)
 from .monitor import ROUTER_KEY, Monitor, host_stats
 
 log = logging.getLogger("mc-panel")
@@ -33,6 +34,7 @@ manager = Manager()
 monitor = Monitor(manager)
 backups = Backups(manager)
 fsm = FileManager(manager)
+importer = Importer(manager)
 
 
 @asynccontextmanager
@@ -257,6 +259,17 @@ def server_stats(name: str):
 @app.post("/api/servers/{name}/{action}")
 def server_action(name: str, action: str):
     return manager.action(name, action)
+
+
+# --------------------------------------------------------------------------- import de serveurs existants
+@app.get("/api/import/candidates")
+def import_candidates():
+    return {"candidates": importer.candidates()}
+
+
+@app.post("/api/import")
+def import_server(body: ImportBody):
+    return importer.run(body.id, body.name, body.version, body.eula, body.start)
 
 
 # --------------------------------------------------------------------------- routeur

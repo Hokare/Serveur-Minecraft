@@ -396,14 +396,14 @@ function renderRail() {
   const up = S.ov?.docker?.ok;
   $('#rail').innerHTML = `
     <button class="fab" data-nav="new" title="Nouveau serveur">${ic('plus', 26)}</button>
-    ${NAV.map((n) => `<button class="rail-btn ${S.view === n.id || (n.id === 'server' && S.view === 'new') ? 'active' : ''}" data-nav="${n.id}" title="${n.title}">
+    ${NAV.map((n) => `<button class="rail-btn ${S.view === n.id || (n.id === 'server' && ['new', 'import'].includes(S.view)) ? 'active' : ''}" data-nav="${n.id}" title="${n.title}">
       ${ic(n.icon)}${alerts[n.id] ? '<span class="dot"></span>' : ''}</button>`).join('')}
     <span class="rail-spacer"></span>
     <button class="avatar ${S.ov ? (up ? 'up' : 'down') : ''}" data-act="profile" title="Profil — ${up ? 'Docker connecté' : 'Docker injoignable'}">MC</button>`;
 }
 
 function renderPanel() {
-  const titles = { home: 'Accueil', server: 'Serveurs', fs: 'Fichiers', new: 'Nouveau serveur', router: 'Routeur', docker: 'Docker' };
+  const titles = { home: 'Accueil', server: 'Serveurs', fs: 'Fichiers', new: 'Nouveau serveur', import: 'Importer', router: 'Routeur', docker: 'Docker' };
   $('#panel-title').textContent = titles[S.view];
   document.querySelector('.nav').classList.toggle('no-panel', !['server', 'fs'].includes(S.view));
   const servers = (S.ov?.servers || []).filter((s) => s.name.includes(S.filter.toLowerCase()));
@@ -423,7 +423,8 @@ function renderPanel() {
     return;
   }
   const up = servers.filter(isUp), down = servers.filter((s) => !isUp(s));
-  let html = `<div class="group-label">En ligne</div>${up.length ? up.map(row).join('') : '<div class="empty">Aucun serveur en ligne</div>'}`;
+  let html = `<button class="btn import-btn" data-nav="import">${ic('download')} Importer un serveur</button>
+    <div class="group-label">En ligne</div>${up.length ? up.map(row).join('') : '<div class="empty">Aucun serveur en ligne</div>'}`;
   if (down.length) html += `<div class="group-label">Arrêtés</div>${down.map(row).join('')}`;
   $('#panel-list').innerHTML = html;
 }
@@ -440,7 +441,9 @@ function mountMain() {
   const m = $('#main');
   m.scrollTop = 0;
   if (S.view === 'home') m.innerHTML = '<div class="page-head"><h2>Vue d\'ensemble</h2></div><div id="live"></div>';
-  else if (S.view === 'new') m.innerHTML = `<div class="page-head"><h2>Nouveau serveur</h2></div>${serverForm(DEFAULT_SPEC, true)}`;
+  else if (S.view === 'new') m.innerHTML = `<div class="page-head"><h2>Nouveau serveur</h2><span class="grow"></span>
+    <button class="btn" data-nav="import">${ic('download')} Importer un serveur existant</button></div>${serverForm(DEFAULT_SPEC, true)}`;
+  else if (S.view === 'import') mountImport();
   else if (S.view === 'server') mountServer();
   else if (S.view === 'router') mountRouter();
   else if (S.view === 'docker') mountDocker();
@@ -851,6 +854,36 @@ async function liveServer() {
   }
 }
 
+/* ---------------------------------------------------------------- Import de serveurs existants */
+async function mountImport() {
+  $('#main').innerHTML = `<div class="page-head"><h2>Importer un serveur existant</h2><span class="grow"></span>
+      <button class="btn" data-nav="import">${ic('refresh')} Actualiser</button></div>
+    <p class="hint" style="margin:-8px 0 18px">Conteneurs <b>itzg/minecraft-server</b> créés en dehors du panel. Le monde et les réglages sont repris ;
+      l'ancien conteneur est arrêté et conservé (renommé « …-avant-import ») pour pouvoir revenir en arrière.</p>
+    <div id="import-list"><div class="empty">Recherche…</div></div>`;
+  let candidates;
+  try { ({ candidates } = await api('/import/candidates')); } catch (e) { candidates = null; if ($('#import-list')) $('#import-list').innerHTML = `<div class="banner">${esc(e.message)}</div>`; }
+  const box = $('#import-list');
+  if (!box || !candidates) return;
+  box.innerHTML = candidates.length ? candidates.map((c) => `
+    <div class="card import-card" data-id="${esc(c.id)}">
+      <div class="chart-head"><div><b>${esc(c.container)}</b> <span class="pill">${esc(c.status === 'running' ? 'en ligne' : 'arrêté')}</span></div>
+        <span class="hint mono">${esc(c.image)}</span></div>
+      <div class="hint" style="margin:6px 0 12px">Type <b>${esc(c.type)}</b> · mémoire <b>${esc(c.memory)}</b> · données <span class="mono">${esc(c.data || 'aucune')}</span></div>
+      ${c.warnings.map((w) => `<div class="banner calm">${esc(w)}</div>`).join('')}
+      <div class="fields">
+        <div class="field"><label>Nom dans le panel <span class="req">*</span></label><input data-i="name" value="${esc(c.name)}" maxlength="31"></div>
+        <div class="field"><label>Version de Minecraft <span class="req">*</span></label><input data-i="version" value="${esc(c.version)}">
+          <span class="hint">Doit être la version actuelle du monde. Une version différente peut le convertir ou l'abîmer.</span></div>
+      </div>
+      <label class="check" style="margin-top:12px"><input type="checkbox" data-i="start"> Démarrer tout de suite après l'import</label>
+      <span class="hint">Conseil : laisse décoché, fais d'abord une sauvegarde (onglet Sauvegardes), puis démarre.</span>
+      ${c.eula ? '' : `<label class="check" style="margin-top:8px"><input type="checkbox" data-i="eula"> J'accepte l'<a href="https://www.minecraft.net/en-us/eula" target="_blank" rel="noopener">EULA de Minecraft</a> <span class="req">*</span></label>`}
+      <div style="margin-top:14px"><button class="btn primary" data-act="do-import" ${c.importable ? '' : 'disabled'}>${ic('download')} Importer</button></div>
+    </div>`).join('')
+    : '<div class="card"><div class="empty">Aucun serveur à importer : tous les conteneurs itzg/minecraft-server sont déjà gérés par le panel (ou il n\'y en a pas).</div></div>';
+}
+
 /* ---------------------------------------------------------------- Routeur */
 const ROUTER_DEFAULT = { image_tag: 'latest', host_port: 25565, mappings: '', env: {} };
 
@@ -1060,6 +1093,26 @@ async function watchUpdate() {
 }
 
 const ACTIONS = {
+  'do-import': async (btn) => {
+    const card = btn.closest('.import-card');
+    const field = (k) => card.querySelector(`[data-i="${k}"]`);
+    const name = field('name').value.trim(), version = field('version').value.trim();
+    if (!/^[a-z0-9][a-z0-9_-]{0,30}$/.test(name)) { toast('Nom invalide (a-z, 0-9, - et _).', true); return; }
+    if (!version) { toast('Indique la version du monde.', true); return; }
+    if (field('eula') && !field('eula').checked) { toast('Accepte l\'EULA de Minecraft pour continuer.', true); return; }
+    const { ok } = await askModal({ title: 'Importer ce serveur', confirmLabel: 'Importer',
+      body: `<ul class="ask-list"><li>L'ancien conteneur est <b>arrêté</b> et son redémarrage automatique désactivé.</li>
+        <li>Un nouveau serveur <b>${esc(name)}</b> est créé sur les mêmes données (version <b>${esc(version)}</b>).</li>
+        <li>S'il y a des joueurs connectés, ils seront déconnectés.</li></ul>` });
+    if (!ok) return;
+    btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Import en cours…';
+    try {
+      const r = await api('/import', { method: 'POST', body: { id: card.dataset.id, name, version, start: field('start').checked, eula: field('eula')?.checked ?? false } });
+      toast(`Serveur « ${r.name} » importé`);
+      S.ov = await api('/overview');
+      go('server', r.name, r.started ? 'perf' : 'backups');
+    } catch (e) { toast(e.message, true); btn.disabled = false; btn.innerHTML = `${ic('download')} Importer`; }
+  },
   'fs-go': async (btn) => {
     if (S.fsFile && fsDirty() && !(await askModal({ title: 'Modifications non enregistrées', body: '<p style="margin:0">Quitter ce fichier sans enregistrer ?</p>', confirmLabel: 'Quitter sans enregistrer', danger: true })).ok) return;
     S.fsFile = null; S.fsPath = btn.dataset.path; fsRender();
@@ -1196,7 +1249,10 @@ const ACTIONS = {
   restart: () => run('Redémarrage', async () => { toast('Redémarrage en cours…'); await api(`/servers/${S.sel}/restart`, { method: 'POST' }); toast('Serveur redémarré'); }),
   delete: async () => {
     if (!confirm(`Supprimer le serveur « ${S.sel} » ?`)) return;
-    const wipe = confirm('Supprimer AUSSI le monde et toutes les données ?\n\nOK = tout effacer (irréversible)\nAnnuler = garder les données (volume conservé)');
+    const spec = server(S.sel)?.spec || {};
+    // Les données d'un serveur importé ou placé dans un dossier choisi ne sont jamais effacées par le panel.
+    const wipe = !spec.data_path && !spec.data_volume
+      && confirm('Supprimer AUSSI le monde et toutes les données ?\n\nOK = tout effacer (irréversible)\nAnnuler = garder les données (volume conservé)');
     const name = S.sel;
     await run('Suppression', async () => { await api(`/servers/${name}?remove_data=${wipe}`, { method: 'DELETE' }); toast('Serveur supprimé'); });
     go('home');
