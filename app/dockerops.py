@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import shlex
 import socket
@@ -21,6 +22,7 @@ ROUTER_IMAGE = "itzg/mc-router"
 ROUTER_NAME = "mc-router"
 FILE_KINDS = ("plugins", "mods")
 JAR_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._+()\[\]-]{0,198}\.jar$")
+DOCKER_SOCKET = "/var/run/docker.sock"
 UPDATER_NAME = "mc-panel-updater"
 ROUTER_API_PORT = 25564
 STOP_TIMEOUT = 60          # laisse le serveur sauvegarder le monde
@@ -29,6 +31,14 @@ LABEL_MANAGED = "mc-panel.managed"
 LABEL_KIND = "mc-panel.kind"
 LABEL_NAME = "mc-panel.name"
 LABEL_SPEC = "mc-panel.spec"
+
+
+def docker_socket_gid(path: str = DOCKER_SOCKET) -> int | None:
+    """Groupe propriétaire du socket Docker de l'hôte (visible car le socket est monté dans le panel)."""
+    try:
+        return os.stat(path).st_gid
+    except OSError:
+        return None
 
 
 class PanelError(Exception):
@@ -551,6 +561,11 @@ class Manager:
             volumes={"/var/run/docker.sock": {"bind": "/var/run/docker.sock", "mode": "ro"}},
             restart_policy={"Name": "unless-stopped"},
         )
+        # L'image mc-router ne tourne pas en root : sans le groupe propriétaire du socket Docker, la découverte
+        # des serveurs échoue avec « permission denied » et le routeur redémarre en boucle.
+        gid = docker_socket_gid()
+        if gid is not None:
+            kwargs["group_add"] = [gid]
         try:
             if old is not None:
                 old.remove(force=True)
