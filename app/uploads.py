@@ -6,6 +6,7 @@ Dossier de la machine : le serveur utilise le dossier choisi directement.
 """
 from __future__ import annotations
 
+import base64
 import os
 import re
 import shutil
@@ -19,6 +20,7 @@ from docker.errors import APIError, ContainerError, NotFound
 from docker.types import Mount
 from pydantic import ValidationError
 
+from . import mcversion
 from .backups import Backups
 from .dockerops import SERVER_IMAGE, Manager, PanelError
 from .files import FileManager
@@ -33,7 +35,6 @@ ARCHIVE_SUFFIXES = (".zip", ".tar.gz", ".tgz", ".tar")
 BROWSE_ROOTS = ("/home", "/srv", "/opt", "/root", "/mnt", "/media", "/var/lib/docker/volumes")
 
 _ID_RE = re.compile(r"^[0-9a-f]{32}$")
-_VERSION_RE = re.compile(r"Starting minecraft server version (\S+)")
 # Indices (chemins relatifs à la racine du serveur) pour deviner le type.
 TYPE_MARKERS = (
     ("NEOFORGE", ("libraries/net/neoforged",)),
@@ -54,9 +55,19 @@ def guess_type(exists) -> str:
     return "VANILLA"
 
 
-def guess_version(log_text: str) -> str | None:
-    found = _VERSION_RE.findall(log_text or "")
-    return found[-1] if found else None
+def detect_version(root: Path, kind: str) -> str | None:
+    """Version d'un dossier envoyé : level.dat, puis version_history.json, puis le journal."""
+    def read(path: Path, limit: int) -> bytes:
+        if not path.is_file() or path.is_symlink():
+            return b""
+        with open(path, "rb") as handle:
+            return handle.read(limit)
+
+    text = lambda p: read(p, 2_000_000).decode("utf-8", errors="replace")   # noqa: E731
+    world = root if kind == "world" else root / mcversion.level_name(text(root / "server.properties"))
+    return (mcversion.from_level_dat(read(world / "level.dat", mcversion.MAX_LEVEL_DAT))
+            or mcversion.from_history(text(root / "version_history.json"))
+            or mcversion.from_log(text(root / "logs" / "latest.log")))
 
 
 class Uploads:
@@ -174,8 +185,7 @@ class Uploads:
             self._extract(archive, files)
             archive.unlink()
         root, kind = self.find_root(files)
-        log = root / "logs" / "latest.log"
-        version = guess_version(log.read_text(errors="replace")[:200_000]) if log.is_file() else None
+        version = detect_version(root, kind)
         total, count = self.usage(session)
         return {"kind": kind, "type": guess_type(lambda p: (root / p).exists()), "version": version,
                 "size": total, "files": count, "root": str(root.relative_to(files)).replace("\\", "/")}
@@ -256,7 +266,12 @@ class Uploads:
         script = ('for d in /browse/*/ /browse/.[!.]*/; do [ -d "$d" ] && printf "D\\t%s\\n" "$(basename "$d")"; done; '
                   'for m in "$@"; do [ -e "/browse/$m" ] && printf "M\\t%s\\n" "$m"; done; '
                   '[ -f /browse/logs/latest.log ] && grep -h "Starting minecraft server version" /browse/logs/latest.log | tail -n 1 '
-                  '| sed "s/^/V\\t/"; true')
+                  '| sed "s/^/V\\t/"; '
+                  '[ -f /browse/version_history.json ] && printf "H\\t%s\\n" "$(head -c 4000 /browse/version_history.json | tr -d "\\n")"; '
+                  # level.dat du monde (nom lu dans server.properties), en base64 sur une seule ligne
+                  'w=$(sed -n "s/^level-name=//p" /browse/server.properties 2>/dev/null | tr -d "\\r" | head -n 1); '
+                  'case "$w" in ""|*/*|.|..) w=world;; esac; l="/browse/$w/level.dat"; [ -f /browse/level.dat ] && l=/browse/level.dat; '
+                  '[ -f "$l" ] && printf "L\\t%s\\n" "$(head -c 4194304 "$l" | base64 | tr -d "\\n")"; true')
         try:
             out = self.m.client.containers.run(
                 image=me.attrs["Image"], entrypoint=["sh", "-c", script, "sh", *markers],
@@ -264,7 +279,8 @@ class Uploads:
                 network_mode="none", user="0", remove=True)
         except (ContainerError, APIError) as exc:
             raise PanelError(404, f"Dossier inaccessible : {path}") from exc
-        dirs, found, version = [], set(), None
+        dirs, found = [], set()
+        versions: dict[str, str | None] = {}
         for line in out.decode("utf-8", errors="replace").splitlines():
             tag, _, value = line.partition("\t")
             if tag == "D":
@@ -272,7 +288,15 @@ class Uploads:
             elif tag == "M":
                 found.add(value)
             elif tag == "V":
-                version = guess_version(value)
+                versions["log"] = mcversion.from_log(value)
+            elif tag == "H":
+                versions["history"] = mcversion.from_history(value)
+            elif tag == "L":
+                try:
+                    versions["level"] = mcversion.from_level_dat(base64.b64decode(value))
+                except ValueError:
+                    pass
+        version = versions.get("level") or versions.get("history") or versions.get("log")
         server = None
         if "server.properties" in found:
             server = {"type": guess_type(found.__contains__), "version": version}

@@ -962,7 +962,7 @@ function showImportForm({ source, name, type, version, note, path }) {
       <div class="field"><label>Type <span class="req">*</span></label><select data-n="type">${types.map((t) => `<option ${t === type ? 'selected' : ''}>${t}</option>`).join('')}</select>
         <span class="hint">Détecté d'après les fichiers : vérifie.</span></div>
       <div class="field"><label>Version de Minecraft <span class="req">*</span></label><input data-n="version" value="${esc(version || '')}" placeholder="ex. 1.20.4">
-        <span class="hint">${version ? 'Détectée dans les journaux : vérifie.' : 'Non détectée : indique la version du monde, une version différente peut l\'abîmer.'}</span></div>
+        <span class="hint">${version ? 'Détectée automatiquement : vérifie.' :'Non détectée : indique la version du monde, une version différente peut l\'abîmer.'}</span></div>
       <div class="field"><label>Mémoire <span class="req">*</span></label><input data-n="memory" value="2G"></div>
     </div>
     <label class="check" style="margin-top:12px"><input type="checkbox" data-n="start"> Démarrer tout de suite après l'import</label>

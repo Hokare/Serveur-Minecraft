@@ -6,17 +6,19 @@ pour pouvoir revenir en arrière.
 """
 from __future__ import annotations
 
+import io
 import re
+import tarfile
 
 from docker.errors import APIError, ImageNotFound, NotFound
 from pydantic import ValidationError
 
+from . import mcversion
 from .dockerops import LABEL_MANAGED, SERVER_IMAGE, STOP_TIMEOUT, Manager, PanelError
 from .models import SIZE_RE, ServerSpec
 
 IMAGE_NAMES = ("itzg/minecraft-server", "docker.io/itzg/minecraft-server", "ghcr.io/itzg/minecraft-server")
 OLD_SUFFIX = "-avant-import"
-_VERSION_LOG = re.compile(r"Starting minecraft server version (\S+)")
 
 
 def _split_image(image: str) -> tuple[str, str]:
@@ -73,13 +75,31 @@ class Importer:
             defaults = {k: env[k] for k in ("PATH", "JAVA_HOME", "LANG", "LANGUAGE", "LC_ALL", "JAVA_VERSION") if k in env}
         return {k: v for k, v in env.items() if defaults.get(k) != v}
 
-    def _detect_version(self, c) -> str | None:
+    @staticmethod
+    def _read_file(c, path: str) -> bytes:
+        """Petit fichier lu dans le conteneur (b'' si absent ou illisible)."""
         try:
-            logs = c.logs(tail=5000).decode("utf-8", errors="replace")
+            stream, stat = c.get_archive(path)
+            if stat.get("mode", 0) & (1 << 31) or stat.get("size", 0) > mcversion.MAX_LEVEL_DAT:
+                return b""
+            with tarfile.open(fileobj=io.BytesIO(b"".join(stream))) as tar:
+                member = tar.next()
+                return tar.extractfile(member).read() if member is not None and member.isfile() else b""
+        except (APIError, NotFound, AttributeError, tarfile.TarError):
+            return b""
+
+    def _detect_version(self, c) -> str | None:
+        env = _env_dict(c.attrs.get("Config", {}).get("Env"))
+        properties = self._read_file(c, "/data/server.properties").decode("utf-8", errors="replace")
+        world = env.get("LEVEL", "").strip() or mcversion.level_name(properties)
+        version = (mcversion.from_level_dat(self._read_file(c, f"/data/{world}/level.dat"))
+                   or mcversion.from_history(self._read_file(c, "/data/version_history.json").decode("utf-8", errors="replace")))
+        if version:
+            return version
+        try:
+            return mcversion.from_log(c.logs().decode("utf-8", errors="replace"))
         except APIError:
             return None
-        found = _VERSION_LOG.findall(logs)
-        return found[-1] if found else None
 
     @staticmethod
     def _data_mount(c) -> dict | None:
