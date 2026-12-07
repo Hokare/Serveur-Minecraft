@@ -167,5 +167,9 @@ class FolderImportBody(NewImportBody):
     path: str = Field(min_length=1, max_length=1024)
 
 
+class CurseForgeKey(BaseModel):
+    api_key: str = Field(default="", max_length=200)
+
+
 class CommandBody(BaseModel):
     command: str = Field(min_length=1, max_length=500)

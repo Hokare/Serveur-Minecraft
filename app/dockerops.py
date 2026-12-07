@@ -52,6 +52,8 @@ class Manager:
     def __init__(self) -> None:
         self._client: docker.DockerClient | None = None
         self._lock = threading.Lock()
+        # Variables secrètes ajoutées au conteneur sans être stockées dans sa configuration (ex. clé CurseForge).
+        self.secret_env = lambda spec: {}
 
     # ------------------------------------------------------------------ connexion
     @property
@@ -220,7 +222,7 @@ class Manager:
         kwargs: dict = dict(
             image=f"{SERVER_IMAGE}:{spec.image_tag}",
             name=self.cname(spec.name),
-            environment=self.build_env(spec),
+            environment={**self.build_env(spec), **self.secret_env(spec)},
             labels=labels,
             network_mode=NETWORK,
             tty=True,
@@ -236,6 +238,15 @@ class Manager:
         if spec.cpu_limit:
             kwargs["nano_cpus"] = int(spec.cpu_limit * 1_000_000_000)
         return kwargs
+
+    def check_modpack(self, spec: ServerSpec) -> None:
+        """Un modpack CurseForge a besoin du modpack visé et d'une clé API (fournie par le panel ou dans l'env)."""
+        if spec.env.get("TYPE", "").upper() != "AUTO_CURSEFORGE":
+            return
+        if not (spec.env.get("CF_PAGE_URL") or spec.env.get("CF_SLUG")):
+            raise PanelError(400, "Indique le lien ou le nom du modpack CurseForge.")
+        if not (spec.env.get("CF_API_KEY") or self.secret_env(spec).get("CF_API_KEY")):
+            raise PanelError(400, "Configure d'abord ta clé API CurseForge (section « Modpack CurseForge »).")
 
     def check_route_conflicts(self, spec: ServerSpec) -> None:
         """Refuse un hostname déjà pris ou un second serveur par défaut : mc-router n'a qu'une route par nom
@@ -258,6 +269,7 @@ class Manager:
         if spec.env.get("EULA", "").upper() != "TRUE":
             raise PanelError(400, "Tu dois accepter l'EULA Minecraft (EULA=TRUE).")
         self.check_route_conflicts(spec)
+        self.check_modpack(spec)
         self.ensure_network()
         try:
             self.client.containers.get(self.cname(spec.name))
@@ -286,6 +298,7 @@ class Manager:
         if spec.env.get("EULA", "").upper() != "TRUE":
             raise PanelError(400, "EULA=TRUE est requis.")
         self.check_route_conflicts(spec)
+        self.check_modpack(spec)
         self.ensure_image(SERVER_IMAGE, spec.image_tag)
         was_running = old.status in ("running", "restarting")
         original, backup = old.name, f"{old.name}-old"

@@ -85,6 +85,15 @@ envoyer des fichiers (bouton ou glisser-déposer), télécharger, renommer et su
 Attention : `server.properties` est régénéré au démarrage depuis les paramètres du serveur, et un fichier supprimé ne se récupère pas
 (fais une sauvegarde avant les gros changements).
 
+## Modpacks CurseForge
+
+Dans les paramètres d'un serveur, choisis le type **Modpack CurseForge**, puis colle le lien de la page du modpack
+(ex. `https://www.curseforge.com/minecraft/modpacks/all-the-mods-9`) ou son nom. L'image installe le modpack et ses mods
+au démarrage (variables `TYPE=AUTO_CURSEFORGE`, `CF_PAGE_URL` / `CF_SLUG`, `CF_FILE_ID` optionnel).
+Une **clé API CurseForge** gratuite est requise (console.curseforge.com) : bouton « Configurer » ; elle est enregistrée une fois
+dans le volume du panel et n'est jamais réaffichée. Prévois 6 à 8 Go de mémoire ; certains mods interdits de téléchargement
+automatique doivent être ajoutés à la main (le journal du serveur indique lesquels).
+
 ## Mods et plugins
 
 Onglet **Mods / Plugins** : envoi de fichiers `.jar` (128 Mo max, variable `PANEL_MAX_UPLOAD_MB`), liste et suppression.

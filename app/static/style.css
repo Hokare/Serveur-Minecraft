@@ -208,6 +208,11 @@ button.fs-name:hover span { text-decoration: underline; }
   background: #fff; font: 13px/1.55 var(--mono); resize: vertical; outline: none; tab-size: 2; white-space: pre; overflow: auto;
 }
 .editor:focus { border-color: var(--ink); }
+.form-section[hidden] { display: none; }
+.cf-key { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 5px 5px 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.cf-key .hint { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; color: var(--ink-2); }
+.cf-key .led { width: 8px; height: 8px; border-radius: 50%; }
 .import-btn { width: 100%; justify-content: center; margin: 8px 0 0; }
 .import-card { margin-bottom: 16px; }
 .banner.calm { background: #ece7d8; color: var(--ink-2); font-size: 14px; padding: 9px 14px; margin-bottom: 10px; }

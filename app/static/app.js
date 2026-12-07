@@ -113,7 +113,8 @@ const isUp = (s) => s.status === 'running' || s.status === 'restarting';
 const bool = (k, label) => ({ k, label, t: 'bool' });
 const SCHEMA = [
   { title: 'Jeu', fields: [
-    { k: 'TYPE', label: 'Type de serveur', t: 'select', opts: ['VANILLA', 'PAPER', 'PURPUR', 'FOLIA', 'SPIGOT', 'BUKKIT', 'FABRIC', 'QUILT', 'FORGE', 'NEOFORGE'] },
+    { k: 'TYPE', label: 'Type de serveur', t: 'select', opts: ['VANILLA', 'PAPER', 'PURPUR', 'FOLIA', 'SPIGOT', 'BUKKIT', 'FABRIC', 'QUILT', 'FORGE', 'NEOFORGE',
+      ['AUTO_CURSEFORGE', 'Modpack CurseForge']] },
     { k: 'VERSION', label: 'Version', t: 'text', ph: 'LATEST' },
     { k: 'MODE', label: 'Mode de jeu', t: 'select', opts: ['survival', 'creative', 'adventure', 'spectator'] },
     { k: 'DIFFICULTY', label: 'Difficulté', t: 'select', opts: ['peaceful', 'easy', 'normal', 'hard'] },
@@ -155,7 +156,7 @@ const DEFAULTS = {
 
 const WHITELIST_FIELD = { k: 'WHITELIST', label: 'Joueurs autorisés', t: 'list', wide: true };
 const ENFORCE_FIELD = bool('ENFORCE_WHITELIST', 'Expulser immédiatement les joueurs retirés de la liste');
-const KNOWN_ENV = new Set(['EULA', 'MEMORY', 'WHITELIST', 'ENABLE_WHITELIST', 'ENFORCE_WHITELIST',
+const KNOWN_ENV = new Set(['EULA', 'MEMORY', 'WHITELIST', 'ENABLE_WHITELIST', 'ENFORCE_WHITELIST', 'CF_PAGE_URL', 'CF_SLUG', 'CF_FILE_ID',
   'INIT_MEMORY', 'JVM_OPTS', 'TZ', 'USE_AIKAR_FLAGS', ...SCHEMA.flatMap((g) => g.fields.map((f) => f.k))]);
 
 // Listes à ajouter / retirer : « player » (pseudos) ou « host » (noms de domaine mc-router).
@@ -205,7 +206,7 @@ function fieldHtml(f, val) {
   const common = `data-env="${f.k}" id="env-${f.k}"`;
   let input;
   if (f.t === 'select' || f.t === 'bool') {
-    const opts = f.t === 'bool' ? [['TRUE', 'Oui'], ['FALSE', 'Non']] : f.opts.map((o) => [o, o]);
+    const opts = f.t === 'bool' ? [['TRUE', 'Oui'], ['FALSE', 'Non']] : f.opts.map((o) => (Array.isArray(o) ? o : [o, o]));
     let cur = f.t === 'bool' ? String(v).toUpperCase() : v;
     if (cur && !opts.some(([o]) => o === cur)) opts.push([cur, cur]);
     // Une seule entrée par valeur : l'entrée qui correspond à la valeur par défaut (valeur '' = non définie)
@@ -263,6 +264,34 @@ async function loadBans() {
   } catch (e) { ul.innerHTML = `<li class="plist-empty">${esc(e.message)}</li>`; }
 }
 
+/* Section « Modpack CurseForge », visible quand le type vaut AUTO_CURSEFORGE. */
+function modpackSection(env) {
+  const shown = String(env.TYPE || '').toUpperCase() === 'AUTO_CURSEFORGE';
+  setTimeout(refreshCfStatus, 0);
+  return `<div class="form-section" id="cf-section" ${shown ? '' : 'hidden'}><h3>Modpack CurseForge</h3>
+    <div class="fields">
+      <div class="field wide"><label>Lien ou nom du modpack <span class="req">*</span></label>
+        <input data-f="cf_pack" value="${esc(env.CF_PAGE_URL || env.CF_SLUG || '')}" placeholder="https://www.curseforge.com/minecraft/modpacks/all-the-mods-9">
+        <span class="hint">Copie l'adresse de la page du modpack sur curseforge.com, ou juste son nom de fin d'adresse (ex. all-the-mods-9).</span></div>
+      ${fieldHtml({ k: 'CF_FILE_ID', label: 'Version précise du modpack (optionnel)', t: 'text', ph: 'ID du fichier, ex. 5123456',
+        hint: 'Vide = dernière version. Sinon, l\'ID du fichier dans l\'onglet « Files » du modpack.' }, env.CF_FILE_ID)}
+      <div class="field"><label>Clé API CurseForge</label><div class="cf-key"><span id="cf-status" class="hint">…</span>
+        <button type="button" class="btn" data-act="cf-key">Configurer</button></div>
+        <span class="hint">Obligatoire, gratuite, à créer sur console.curseforge.com. Enregistrée une seule fois dans le panel.</span></div>
+    </div>
+    <p class="hint" style="margin:12px 0 0">Le premier démarrage télécharge tous les mods : il peut durer plusieurs minutes. Prévois au moins 6 à 8 Go de mémoire.
+      Le type et la version de Minecraft sont fixés par le modpack.</p></div>`;
+}
+
+async function refreshCfStatus() {
+  const el = $('#cf-status');
+  if (!el) return;
+  try {
+    const { configured } = await api('/settings/curseforge');
+    el.innerHTML = configured ? '<span class="led running"></span> configurée' : '<span class="led unhealthy"></span> non configurée';
+  } catch { el.textContent = 'inconnue'; }
+}
+
 const DEFAULT_SPEC = { name: '', image_tag: 'latest', memory: '2G', mem_limit: null, cpu_limit: null, hosts: '', host_port: null,
   access_mode: 'none', router_default: false, data_path: null, restart: 'unless-stopped', env: { TYPE: 'VANILLA', VERSION: 'LATEST' } };
 
@@ -309,7 +338,8 @@ function serverForm(spec, isNew) {
       ${inp('data_path', 'Dossier de données (optionnel)', spec.data_path, `${isNew ? '' : 'disabled'} placeholder="/var/lib/docker/volumes"`, 'Vide = emplacement par défaut (en gris). Ou indique un chemin absolu sur le serveur, ex. /srv/minecraft/survie.')}
     </div></div>
 
-    ${SCHEMA.map((g) => `<div class="form-section"><h3>${g.title}</h3><div class="fields">${g.fields.map((f) => fieldHtml(f, env[f.k])).join('')}${g.title === 'Joueurs' ? accessSection(spec, isNew) : ''}</div></div>`).join('')}
+    ${SCHEMA.map((g) => `<div class="form-section"><h3>${g.title}</h3><div class="fields">${g.fields.map((f) => fieldHtml(f, env[f.k])).join('')}${g.title === 'Joueurs' ? accessSection(spec, isNew) : ''}</div></div>
+      ${g.title === 'Jeu' ? modpackSection(env) : ''}`).join('')}
 
     <div class="form-section"><h3>Variables personnalisées</h3><div class="fields">
       <div class="field wide"><label>Une variable par ligne : NOM=valeur</label>
@@ -339,6 +369,13 @@ function readServerForm() {
     if (i > 0) env[line.slice(0, i).trim()] = line.slice(i + 1).trim();
   });
   env.EULA = val('eula').checked ? 'TRUE' : 'FALSE';
+  // Modpack CurseForge : un lien devient CF_PAGE_URL, un simple nom CF_SLUG.
+  const pack = text('cf_pack');
+  if (String(env.TYPE).toUpperCase() === 'AUTO_CURSEFORGE' && pack) {
+    if (/^https?:\/\//i.test(pack)) env.CF_PAGE_URL = pack; else env.CF_SLUG = pack;
+  } else {
+    delete env.CF_FILE_ID;
+  }
   return {
     name: text('name'), image_tag: text('image_tag') || 'latest', memory: text('memory') || '2G',
     mem_limit: orNull('mem_limit'), cpu_limit: text('cpu_limit') ? Number(text('cpu_limit')) : null,
@@ -540,7 +577,7 @@ function askModal({ title, body = '', input = null, check = null, confirmLabel =
     $('#modal').innerHTML = modalShell(`<div class="modal-head"><h2>${esc(title)}</h2></div>
       <div class="ask-body">${body}</div>
       ${input ? `<div class="field" style="margin-top:12px"><label for="ask-input">${esc(input.label)}</label>
-        <input id="ask-input" value="${esc(input.value || '')}" placeholder="${esc(input.placeholder || '')}" autocomplete="off" maxlength="255"></div>` : ''}
+        <input id="ask-input" type="${input.type || 'text'}" value="${esc(input.value || '')}" placeholder="${esc(input.placeholder || '')}" autocomplete="off" maxlength="255"></div>` : ''}
       ${check ? `<label class="check" style="margin:16px 0 4px"><input type="checkbox" id="ask-check" ${check.checked ? 'checked' : ''}> ${esc(check.label)}</label>` : ''}
       <div class="ask-actions"><button class="btn" data-ask="no">Annuler</button>
         <button class="btn ${danger ? 'danger-fill' : 'primary'}" data-ask="yes">${esc(confirmLabel)}</button></div>`);
@@ -711,7 +748,7 @@ function riskyChanges(oldSpec, newSpec) {
 
 /* ---------------------------------------------------------------- Mods / Plugins */
 const PLUGIN_TYPES = new Set(['PAPER', 'PURPUR', 'SPIGOT', 'BUKKIT', 'FOLIA', 'PUFFERFISH']);
-const MOD_TYPES = new Set(['FABRIC', 'FORGE', 'NEOFORGE', 'QUILT']);
+const MOD_TYPES = new Set(['FABRIC', 'FORGE', 'NEOFORGE', 'QUILT', 'AUTO_CURSEFORGE']);
 
 function filesKind(spec) {
   const type = String((spec.env || {}).TYPE || 'VANILLA').toUpperCase();
@@ -1207,6 +1244,17 @@ async function watchUpdate() {
 }
 
 const ACTIONS = {
+  'cf-key': async () => {
+    const { ok, value } = await askModal({ title: 'Clé API CurseForge', confirmLabel: 'Enregistrer',
+      body: `<p style="margin:0 0 8px">Crée une clé gratuite sur <b>console.curseforge.com</b> (rubrique « API Keys »), puis colle-la ici.
+        Elle est enregistrée sur le serveur et sert à tous tes modpacks ; elle n'est jamais réaffichée.</p>
+        <p class="hint" style="margin:0">Laisse vide puis « Enregistrer » pour supprimer la clé.</p>`,
+      input: { label: 'Clé API', type: 'password', placeholder: '$2a$10$…' } });
+    if (!ok) return;
+    try { await api('/settings/curseforge', { method: 'PUT', body: { api_key: value } }); toast(value.trim() ? 'Clé API enregistrée' : 'Clé API supprimée'); }
+    catch (e) { toast(e.message, true); }
+    refreshCfStatus();
+  },
   'import-source': (btn) => { S.importSource = btn.dataset.source; mountImport(); },
   browse: (btn) => loadBrowse(btn.dataset.path),
   'use-folder': (btn) => showImportForm({ source: 'folder', path: S.browsePath, name: importName(S.browsePath.split('/').pop()), type: btn.dataset.type, version: btn.dataset.version,
@@ -1505,7 +1553,9 @@ document.addEventListener('click', (e) => {
   const ddItem = e.target.closest('.dd-list li');
   if (ddItem) {
     const dd = ddItem.closest('.dd');
-    dd.querySelector('input[type=hidden]').value = ddItem.dataset.v;
+    const hiddenInput = dd.querySelector('input[type=hidden]');
+    hiddenInput.value = ddItem.dataset.v;
+    if (hiddenInput.dataset.env === 'TYPE' && $('#cf-section')) $('#cf-section').hidden = ddItem.dataset.v !== 'AUTO_CURSEFORGE';
     dd.querySelector('.dd-text').innerHTML = ddItem.innerHTML;
     dd.querySelector('.dd-list').hidden = true;
     return;

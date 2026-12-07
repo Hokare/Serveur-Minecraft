@@ -17,9 +17,10 @@ from .backups import Backups
 from .files import FileManager
 from .importer import Importer
 from .dockerops import ROUTER_IMAGE, SERVER_IMAGE, Manager, PanelError
-from .models import (AccountUpdate, CommandBody, FileCreate, FileRename, FileWrite, FolderImportBody, ImportBody,
+from .models import (AccountUpdate, CommandBody, CurseForgeKey, FileCreate, FileRename, FileWrite, FolderImportBody, ImportBody,
                      NewImportBody, PlayerBody, RouterSpec, ServerSpec)
 from .monitor import ROUTER_KEY, Monitor, host_stats
+from .settings import PanelSettings
 from .uploads import MAX_FILES, MAX_TOTAL, Uploads
 
 log = logging.getLogger("mc-panel")
@@ -32,6 +33,17 @@ auth = AuthStore(
     initial_password=os.environ.get("PANEL_PASSWORD", ""),
 )
 manager = Manager()
+settings = PanelSettings(Path(os.environ.get("PANEL_DATA_DIR", "./data")))
+
+
+def _secret_env(spec: ServerSpec) -> dict[str, str]:
+    key = settings.get("cf_api_key")
+    if spec.env.get("TYPE", "").upper() == "AUTO_CURSEFORGE" and key and "CF_API_KEY" not in spec.env:
+        return {"CF_API_KEY": key}
+    return {}
+
+
+manager.secret_env = _secret_env
 monitor = Monitor(manager)
 backups = Backups(manager)
 fsm = FileManager(manager)
@@ -376,6 +388,18 @@ def pull_image(kind: str, tag: str = "latest"):
     ServerSpec.model_validate({"name": "x", "image_tag": tag})   # réutilise la validation du tag
     manager.pull(repo, tag)
     return {"ok": True}
+
+
+# --------------------------------------------------------------------------- clé API CurseForge
+@app.get("/api/settings/curseforge")
+def curseforge_status():
+    return {"configured": settings.get("cf_api_key") is not None}
+
+
+@app.put("/api/settings/curseforge")
+def curseforge_set(body: CurseForgeKey):
+    settings.set("cf_api_key", body.api_key.strip() or None)
+    return {"configured": settings.get("cf_api_key") is not None}
 
 
 # --------------------------------------------------------------------------- compte et mise à jour
