@@ -90,9 +90,12 @@ Attention : `server.properties` est régénéré au démarrage depuis les param�
 Dans les paramètres d'un serveur, choisis le type **Modpack CurseForge**, puis colle le lien de la page du modpack
 (ex. `https://www.curseforge.com/minecraft/modpacks/all-the-mods-9`) ou son nom. L'image installe le modpack et ses mods
 au démarrage (variables `TYPE=AUTO_CURSEFORGE`, `CF_PAGE_URL` / `CF_SLUG`, `CF_FILE_ID` optionnel).
-Une **clé API CurseForge** gratuite est requise (console.curseforge.com) : bouton « Configurer » ; elle est enregistrée une fois
-dans le volume du panel et n'est jamais réaffichée. Prévois 6 à 8 Go de mémoire ; certains mods interdits de téléchargement
-automatique doivent être ajoutés à la main (le journal du serveur indique lesquels).
+Aucune clé n'est nécessaire avec l'image par défaut (une clé CurseForge y est intégrée) ; une clé personnelle
+(console.curseforge.com, bouton « Configurer ») n'est requise qu'avec une image `java8`. Prévois 6 à 8 Go de mémoire ; certains mods
+interdits de téléchargement automatique doivent être ajoutés à la main (le journal du serveur indique lesquels).
+
+Les **modpacks Modrinth** fonctionnent de la même façon (type **Modpack Modrinth**, variables `MODRINTH_MODPACK` et
+`MODRINTH_VERSION`), sans aucune clé.
 
 ## Mods et plugins
 

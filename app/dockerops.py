@@ -240,13 +240,20 @@ class Manager:
         return kwargs
 
     def check_modpack(self, spec: ServerSpec) -> None:
-        """Un modpack CurseForge a besoin du modpack visé et d'une clé API (fournie par le panel ou dans l'env)."""
-        if spec.env.get("TYPE", "").upper() != "AUTO_CURSEFORGE":
+        """Modpacks CurseForge / Modrinth : le modpack visé est obligatoire.
+
+        Les images Java 17+ embarquent une clé API CurseForge : une clé personnelle n'est requise qu'avec java8."""
+        server_type = spec.env.get("TYPE", "").upper()
+        if server_type == "MODRINTH" and not spec.env.get("MODRINTH_MODPACK"):
+            raise PanelError(400, "Indique le lien ou le nom du modpack Modrinth.")
+        if server_type != "AUTO_CURSEFORGE":
             return
         if not (spec.env.get("CF_PAGE_URL") or spec.env.get("CF_SLUG")):
             raise PanelError(400, "Indique le lien ou le nom du modpack CurseForge.")
-        if not (spec.env.get("CF_API_KEY") or self.secret_env(spec).get("CF_API_KEY")):
-            raise PanelError(400, "Configure d'abord ta clé API CurseForge (section « Modpack CurseForge »).")
+        has_key = spec.env.get("CF_API_KEY") or self.secret_env(spec).get("CF_API_KEY")
+        if spec.image_tag.lower().startswith("java8") and not has_key:
+            raise PanelError(400, "Avec l'image java8, une clé API CurseForge est obligatoire : configure-la, "
+                                  "ou choisis le tag « latest » (clé intégrée).")
 
     def check_route_conflicts(self, spec: ServerSpec) -> None:
         """Refuse un hostname déjà pris ou un second serveur par défaut : mc-router n'a qu'une route par nom

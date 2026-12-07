@@ -114,7 +114,7 @@ const bool = (k, label) => ({ k, label, t: 'bool' });
 const SCHEMA = [
   { title: 'Jeu', fields: [
     { k: 'TYPE', label: 'Type de serveur', t: 'select', opts: ['VANILLA', 'PAPER', 'PURPUR', 'FOLIA', 'SPIGOT', 'BUKKIT', 'FABRIC', 'QUILT', 'FORGE', 'NEOFORGE',
-      ['AUTO_CURSEFORGE', 'Modpack CurseForge']] },
+      ['AUTO_CURSEFORGE', 'Modpack CurseForge'], ['MODRINTH', 'Modpack Modrinth']] },
     { k: 'VERSION', label: 'Version', t: 'text', ph: 'LATEST' },
     { k: 'MODE', label: 'Mode de jeu', t: 'select', opts: ['survival', 'creative', 'adventure', 'spectator'] },
     { k: 'DIFFICULTY', label: 'Difficulté', t: 'select', opts: ['peaceful', 'easy', 'normal', 'hard'] },
@@ -156,7 +156,7 @@ const DEFAULTS = {
 
 const WHITELIST_FIELD = { k: 'WHITELIST', label: 'Joueurs autorisés', t: 'list', wide: true };
 const ENFORCE_FIELD = bool('ENFORCE_WHITELIST', 'Expulser immédiatement les joueurs retirés de la liste');
-const KNOWN_ENV = new Set(['EULA', 'MEMORY', 'WHITELIST', 'ENABLE_WHITELIST', 'ENFORCE_WHITELIST', 'CF_PAGE_URL', 'CF_SLUG', 'CF_FILE_ID',
+const KNOWN_ENV = new Set(['EULA', 'MEMORY', 'WHITELIST', 'ENABLE_WHITELIST', 'ENFORCE_WHITELIST', 'CF_PAGE_URL', 'CF_SLUG', 'CF_FILE_ID', 'MODRINTH_MODPACK', 'MODRINTH_VERSION',
   'INIT_MEMORY', 'JVM_OPTS', 'TZ', 'USE_AIKAR_FLAGS', ...SCHEMA.flatMap((g) => g.fields.map((f) => f.k))]);
 
 // Listes à ajouter / retirer : « player » (pseudos) ou « host » (noms de domaine mc-router).
@@ -275,12 +275,21 @@ function modpackSection(env) {
         <span class="hint">Copie l'adresse de la page du modpack sur curseforge.com, ou juste son nom de fin d'adresse (ex. all-the-mods-9).</span></div>
       ${fieldHtml({ k: 'CF_FILE_ID', label: 'Version précise du modpack (optionnel)', t: 'text', ph: 'ID du fichier, ex. 5123456',
         hint: 'Vide = dernière version. Sinon, l\'ID du fichier dans l\'onglet « Files » du modpack.' }, env.CF_FILE_ID)}
-      <div class="field"><label>Clé API CurseForge</label><div class="cf-key"><span id="cf-status" class="hint">…</span>
+      <div class="field"><label>Clé API CurseForge (facultative)</label><div class="cf-key"><span id="cf-status" class="hint">…</span>
         <button type="button" class="btn" data-act="cf-key">Configurer</button></div>
-        <span class="hint">Obligatoire, gratuite, à créer sur console.curseforge.com. Enregistrée une seule fois dans le panel.</span></div>
+        <span class="hint">Inutile en temps normal : l'image en contient déjà une. Seulement pour une image java8, ou si les téléchargements échouent.</span></div>
     </div>
     <p class="hint" style="margin:12px 0 0">Le premier démarrage télécharge tous les mods : il peut durer plusieurs minutes. Prévois au moins 6 à 8 Go de mémoire.
-      Le type et la version de Minecraft sont fixés par le modpack.</p></div>`;
+      Le type et la version de Minecraft sont fixés par le modpack.</p></div>
+  <div class="form-section" id="mr-section" ${String(env.TYPE || '').toUpperCase() === 'MODRINTH' ? '' : 'hidden'}><h3>Modpack Modrinth</h3>
+    <div class="fields">
+      <div class="field wide"><label>Lien ou nom du modpack <span class="req">*</span></label>
+        <input data-f="mr_pack" value="${esc(env.MODRINTH_MODPACK || '')}" placeholder="https://modrinth.com/modpack/fabulously-optimized">
+        <span class="hint">Copie l'adresse de la page du modpack sur modrinth.com, ou juste son nom de fin d'adresse. Aucune clé n'est nécessaire.</span></div>
+      ${fieldHtml({ k: 'MODRINTH_VERSION', label: 'Version précise du modpack (optionnel)', t: 'text', ph: 'ex. 5.4.1',
+        hint: 'Vide = dernière version. Sinon, le numéro de version affiché sur Modrinth.' }, env.MODRINTH_VERSION)}
+    </div>
+    <p class="hint" style="margin:12px 0 0">Le premier démarrage télécharge tous les mods : il peut durer plusieurs minutes. Prévois assez de mémoire.</p></div>`;
 }
 
 async function refreshCfStatus() {
@@ -288,7 +297,7 @@ async function refreshCfStatus() {
   if (!el) return;
   try {
     const { configured } = await api('/settings/curseforge');
-    el.innerHTML = configured ? '<span class="led running"></span> configurée' : '<span class="led unhealthy"></span> non configurée';
+    el.innerHTML = configured ? '<span class="led running"></span> clé personnelle configurée' : '<span class="led"></span> clé intégrée à l\'image';
   } catch { el.textContent = 'inconnue'; }
 }
 
@@ -376,6 +385,9 @@ function readServerForm() {
   } else {
     delete env.CF_FILE_ID;
   }
+  const mrPack = text('mr_pack');
+  if (String(env.TYPE).toUpperCase() === 'MODRINTH' && mrPack) env.MODRINTH_MODPACK = mrPack;
+  else delete env.MODRINTH_VERSION;
   return {
     name: text('name'), image_tag: text('image_tag') || 'latest', memory: text('memory') || '2G',
     mem_limit: orNull('mem_limit'), cpu_limit: text('cpu_limit') ? Number(text('cpu_limit')) : null,
@@ -748,7 +760,7 @@ function riskyChanges(oldSpec, newSpec) {
 
 /* ---------------------------------------------------------------- Mods / Plugins */
 const PLUGIN_TYPES = new Set(['PAPER', 'PURPUR', 'SPIGOT', 'BUKKIT', 'FOLIA', 'PUFFERFISH']);
-const MOD_TYPES = new Set(['FABRIC', 'FORGE', 'NEOFORGE', 'QUILT', 'AUTO_CURSEFORGE']);
+const MOD_TYPES = new Set(['FABRIC', 'FORGE', 'NEOFORGE', 'QUILT', 'AUTO_CURSEFORGE', 'MODRINTH']);
 
 function filesKind(spec) {
   const type = String((spec.env || {}).TYPE || 'VANILLA').toUpperCase();
@@ -1555,7 +1567,10 @@ document.addEventListener('click', (e) => {
     const dd = ddItem.closest('.dd');
     const hiddenInput = dd.querySelector('input[type=hidden]');
     hiddenInput.value = ddItem.dataset.v;
-    if (hiddenInput.dataset.env === 'TYPE' && $('#cf-section')) $('#cf-section').hidden = ddItem.dataset.v !== 'AUTO_CURSEFORGE';
+    if (hiddenInput.dataset.env === 'TYPE' && $('#cf-section')) {
+      $('#cf-section').hidden = ddItem.dataset.v !== 'AUTO_CURSEFORGE';
+      $('#mr-section').hidden = ddItem.dataset.v !== 'MODRINTH';
+    }
     dd.querySelector('.dd-text').innerHTML = ddItem.innerHTML;
     dd.querySelector('.dd-list').hidden = true;
     return;
