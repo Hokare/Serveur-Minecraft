@@ -399,19 +399,39 @@ function readServerForm() {
 /* ======================================================================
    Graphiques SVG
    ====================================================================== */
-function chart(points, series, { max = null, floor = 0 } = {}) {
+const CHART_WINDOW = 600;   // secondes affichées : 10 dernières minutes
+
+// Arrondit vers le haut à une valeur « ronde » (1, 2, 2.5, 5 × 10ⁿ), en base 1024 pour les octets.
+function niceCeil(value, bytes = false) {
+  if (!(value > 0)) return 1;
+  const unit = bytes ? 1024 ** Math.max(0, Math.floor(Math.log(value) / Math.log(1024))) : 1;
+  const v = value / unit;
+  const mag = 10 ** Math.floor(Math.log10(v));
+  const step = [1, 2, 2.5, 5, 10].find((s) => s * mag >= v - 1e-9) * mag;
+  return step * unit;
+}
+
+/* Graphique avec échelle à gauche (max, moitié, 0) et repères de temps en dessous.
+   Les points sont placés selon leur heure : la largeur correspond toujours aux 10 dernières minutes. */
+function chart(points, series, { max = null, floor = 0, fmt = (v) => String(Math.round(v)), bytes = false, integer = false } = {}) {
   if (points.length < 2) return '<div class="empty">Collecte des données…</div>';
   const W = 600, H = 130, P = 4;
-  const peak = Math.max(floor, ...series.flatMap((s) => points.map((p) => p[s.key] ?? 0)));
-  const top = max || peak * 1.15 || 1;
-  const x = (i) => (i / (points.length - 1)) * W;
+  const peak = Math.max(0, ...series.flatMap((s) => points.map((p) => p[s.key] ?? 0)));
+  let top = max || Math.max(floor, niceCeil(peak * 1.1, bytes));   // le plancher n'est pas gonflé de 10 %
+  if (integer) top = Math.max(2, Math.ceil(top / 2) * 2);   // moitié entière pour les joueurs
+  const now = points[points.length - 1].t;
+  const x = (p) => Math.max(0, W * (1 - (now - p.t) / CHART_WINDOW));
   const y = (v) => H - P - (Math.min(v, top) / top) * (H - 2 * P);
-  const grid = [0.25, 0.5, 0.75].map((f) => `<line class="grid-line" x1="0" x2="${W}" y1="${H * f}" y2="${H * f}"/>`).join('');
+  const grid = [P, H / 2, H - P].map((gy) => `<line class="grid-line" x1="0" x2="${W}" y1="${gy}" y2="${gy}"/>`).join('');
   const paths = series.map((s, idx) => {
-    const d = points.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(p[s.key] ?? 0).toFixed(1)}`).join('');
-    return (idx === 0 ? `<path class="area" d="${d}L${W} ${H}L0 ${H}Z"/>` : '') + `<path class="line ${s.cls || ''}" d="${d}"/>`;
+    const d = points.map((p, i) => `${i ? 'L' : 'M'}${x(p).toFixed(1)} ${y(p[s.key] ?? 0).toFixed(1)}`).join('');
+    const x0 = x(points[0]).toFixed(1);
+    return (idx === 0 ? `<path class="area" d="${d}L${W} ${H}L${x0} ${H}Z"/>` : '') + `<path class="line ${s.cls || ''}" d="${d}"/>`;
   }).join('');
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${grid}${paths}</svg>`;
+  const axis = [top, top / 2, 0].map((v) => `<span>${esc(fmt(v))}</span>`).join('');
+  return `<div class="chart-box"><div class="chart-axis">${axis}</div>
+    <svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${grid}${paths}</svg>
+    <div class="chart-time"><span>−10 min</span><span>−5 min</span><span>maintenant</span></div></div>`;
 }
 
 // Bandeau d'alerte tant que le mot de passe est encore celui par défaut (admin / admin).
@@ -883,12 +903,12 @@ async function liveServer() {
         <div class="card"><h3>Latence</h3><div class="stat">${t.latency_ms != null ? t.latency_ms : '—'}<small>ms</small></div><div class="sub">ping Minecraft</div></div>
       </div>
       <div class="grid cols-2" style="margin-top:16px">
-        <div class="card"><div class="chart-head"><h3>CPU</h3><span class="hint">${fmtPct(t.cpu)}</span></div>${chart(pts, [{ key: 'cpu' }], { floor: 100 })}</div>
-        <div class="card"><div class="chart-head"><h3>Mémoire</h3><span class="hint">${fmtBytes(t.mem)}</span></div>${chart(pts, [{ key: 'mem' }], { max: memMax })}</div>
-        <div class="card"><div class="chart-head"><h3>Joueurs</h3><span class="hint">${t.players ?? '—'}</span></div>${chart(pts, [{ key: 'players' }], { floor: 4 })}</div>
-        <div class="card"><div class="chart-head"><h3>Réseau</h3><span class="hint">↓ ${fmtRate(t.rx_rate)} · ↑ ${fmtRate(t.tx_rate)}</span></div>${chart(pts, [{ key: 'rx_rate' }, { key: 'tx_rate', cls: 'line2' }], { floor: 1024 })}</div>
+        <div class="card"><div class="chart-head"><h3>CPU</h3><span class="hint">${fmtPct(t.cpu)}</span></div>${chart(pts, [{ key: 'cpu' }], { floor: 100, fmt: (v) => `${Math.round(v)} %` })}</div>
+        <div class="card"><div class="chart-head"><h3>Mémoire</h3><span class="hint">${fmtBytes(t.mem)}</span></div>${chart(pts, [{ key: 'mem' }], { max: memMax, bytes: true, fmt: fmtBytes })}</div>
+        <div class="card"><div class="chart-head"><h3>Joueurs</h3><span class="hint">${t.players ?? '—'}</span></div>${chart(pts, [{ key: 'players' }], { floor: 4, integer: true, max: t.max_players || null })}</div>
+        <div class="card"><div class="chart-head"><h3>Réseau</h3><span class="hint">↓ ${fmtRate(t.rx_rate)} · ↑ ${fmtRate(t.tx_rate)}</span></div>${chart(pts, [{ key: 'rx_rate' }, { key: 'tx_rate', cls: 'line2' }], { floor: 1024, bytes: true, fmt: fmtRate })}</div>
       </div>
-      <p class="hint" style="margin-top:14px">Historique des 30 dernières minutes, mesuré toutes les 5 s.</p>`;
+      <p class="hint" style="margin-top:14px">Historique des 10 dernières minutes, mesuré toutes les 5 s. Réseau : trait noir = reçu, gris = envoyé.</p>`;
   } else if (S.tab === 'console') {
     try {
       const logs = cleanLog((await api(`/servers/${encodeURIComponent(S.sel)}/logs?tail=300`)).logs);

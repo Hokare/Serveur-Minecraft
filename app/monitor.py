@@ -17,7 +17,7 @@ except ImportError:  # pragma: no cover
 
 log = logging.getLogger("mc-panel.monitor")
 
-HISTORY_LEN = 360          # 30 min à 5 s
+HISTORY_LEN = 120          # 10 min à 5 s
 ROUTER_KEY = "__router__"
 
 

@@ -155,7 +155,18 @@ svg.i { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width:
 
 /* ---------- graphiques ---------- */
 .chart-head { display: flex; align-items: baseline; justify-content: space-between; }
-.chart { width: 100%; height: 130px; display: block; margin-top: 10px; }
+.chart-box {
+  display: grid; grid-template-columns: auto 1fr; grid-template-rows: 130px auto; column-gap: 8px; margin-top: 10px;
+}
+.chart-axis {
+  display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end;
+  font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; line-height: 1;
+  padding: 0;
+}
+.chart-time {
+  grid-column: 2; display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-top: 4px;
+}
+.chart { width: 100%; height: 130px; display: block; min-width: 0; }
 .chart .line { fill: none; stroke: var(--ink); stroke-width: 1.8; vector-effect: non-scaling-stroke; }
 .chart .line2 { stroke: var(--muted); stroke-width: 1.4; }
 .chart .area { fill: rgba(17,17,17,.07); stroke: none; }

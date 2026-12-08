@@ -5,7 +5,7 @@ Interface web pour gérer, sous Linux, des serveurs **itzg/minecraft-server** de
 - Créer / démarrer / arrêter / redémarrer / supprimer des serveurs Minecraft (conteneurs Docker)
 - Modifier leurs paramètres (type, version, difficulté, MOTD, mémoire, CPU, hostname, variables personnalisées…)
 - Console : journal en direct + commandes RCON
-- Performances en direct : CPU, RAM, réseau, joueurs, latence (historique 30 min), ressources de l'hôte
+- Performances en direct : CPU, RAM, réseau, joueurs, latence (historique 10 min), ressources de l'hôte
 - Routeur mc-router : création, routes découvertes automatiquement, journal, routes manuelles
 - Docker : version, images, téléchargement/mise à jour des images
 
