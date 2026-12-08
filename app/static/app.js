@@ -579,8 +579,11 @@ async function loadBackups() {
     : job?.state === 'failed' ? `<div class="banner">Échec : ${esc(job.error || 'erreur inconnue')}</div>` : '';
   const btn = $('#backup-btn'); if (btn) btn.disabled = busy || !data.supported;
   $('#backup-total').textContent = data.backups.length ? `· ${data.backups.length} · ${fmtBytes(data.total_size)}` : '';
-  list.innerHTML = data.backups.length ? `<table><thead><tr><th>Date</th><th>Type</th><th>Taille</th><th></th></tr></thead><tbody>
-    ${data.backups.map((b) => `<tr><td>${esc(fmtDate(b.created))}</td><td><span class="pill">${esc(REASON_LABELS[b.reason] || b.reason)}</span></td><td>${fmtBytes(b.size)}</td>
+  list.innerHTML = data.backups.length ? `<table><thead><tr><th>Sauvegarde</th><th>Type</th><th>Taille</th><th></th></tr></thead><tbody>
+    ${data.backups.map((b) => `<tr><td class="backup-cell"><div>${esc(fmtDate(b.created))}</div>
+        <button class="backup-note ${b.note ? '' : 'empty'}" data-act="backup-note" data-file="${esc(b.file)}" data-note="${esc(b.note || '')}" title="Modifier la description">
+          ${ic('pencil', 13)} <span>${esc(b.note || 'Ajouter une description')}</span></button></td>
+      <td><span class="pill">${esc(REASON_LABELS[b.reason] || b.reason)}</span></td><td>${fmtBytes(b.size)}</td>
       <td style="text-align:right;white-space:nowrap">
         <a class="btn" href="/api/servers/${encodeURIComponent(S.sel)}/backups/${encodeURIComponent(b.file)}" download>${ic('download')} Télécharger</a>
         <button class="btn" data-act="backup-restore" data-file="${esc(b.file)}" ${busy ? 'disabled' : ''}>${ic('refresh')} Restaurer</button>
@@ -590,9 +593,9 @@ async function loadBackups() {
 }
 
 // Lance une sauvegarde et attend sa fin (utilisé avant un changement risqué).
-async function backupAndWait(reason, onProgress) {
+async function backupAndWait(reason, note = '', onProgress = null) {
   const name = encodeURIComponent(S.sel);
-  await api(`/servers/${name}/backups?reason=${reason}`, { method: 'POST' });
+  await api(`/servers/${name}/backups?reason=${reason}&note=${encodeURIComponent(note)}`, { method: 'POST' });
   for (let i = 0; i < 1200; i++) {            // 1 h max
     await new Promise((r) => setTimeout(r, 2000));
     const { job } = await api(`/servers/${name}/backups`);
@@ -759,6 +762,17 @@ async function fsUpload(fileList) {
 function versionParts(v) {
   return /^\d+(\.\d+){1,2}$/.test(v) ? v.split('.').map(Number) : null;
 }
+// Résumé court (texte brut) d'un changement risqué, pour décrire la sauvegarde automatique.
+function changeSummary(oldSpec, newSpec) {
+  const o = oldSpec.env || {}, n = newSpec.env || {};
+  const parts = [];
+  const ot = String(o.TYPE || 'VANILLA').toUpperCase(), nt = String(n.TYPE || 'VANILLA').toUpperCase();
+  const ov = String(o.VERSION || 'LATEST'), nv = String(n.VERSION || 'LATEST');
+  if (ot !== nt) parts.push(`type ${ot} → ${nt}`);
+  if (ov.toUpperCase() !== nv.toUpperCase()) parts.push(`version ${ov} → ${nv}`);
+  return parts.length ? `Avant modification : ${parts.join(', ')}` : 'Avant modification des paramètres';
+}
+
 function riskyChanges(oldSpec, newSpec) {
   const o = oldSpec.env || {}, n = newSpec.env || {};
   const ot = String(o.TYPE || 'VANILLA').toUpperCase(), nt = String(n.TYPE || 'VANILLA').toUpperCase();
@@ -795,17 +809,63 @@ function mountFiles(s) {
     return;
   }
   const label = kind === 'plugins' ? 'plugins' : 'mods';
+  S.jarSource = S.jarSource || 'pc';
+  const sources = [['pc', 'Depuis mon PC'], ['url', 'Depuis une URL'], ['host', 'Depuis le serveur']];
+  let body;
+  if (S.jarSource === 'url') {
+    body = `<p class="hint" style="margin:6px 0 14px">Colle le lien de <b>téléchargement direct</b> d'un fichier .jar
+        (ex. le bouton « Download » d'une version sur Modrinth, ou la page de téléchargement d'un plugin).</p>
+      <form class="cmd" id="jar-url-form" style="margin:0"><input id="jar-url" placeholder="https://cdn.modrinth.com/data/…/fichier.jar" autocomplete="off">
+        <button class="btn primary" id="jar-url-btn">${ic('download')} Télécharger</button></form>`;
+  } else if (S.jarSource === 'host') {
+    body = `<p class="hint" style="margin:6px 0 10px">Parcours la machine et coche les fichiers .jar à copier dans le serveur.</p><div id="jar-browse"></div>`;
+  } else {
+    body = `<p class="hint" style="margin:6px 0 14px">Glisse tes fichiers <b>.jar</b> ici, ou choisis-les depuis ton ordinateur (128 Mo max par fichier).</p>
+      <label class="btn primary">${ic('download')} Choisir des fichiers<input type="file" id="file-input" accept=".jar" multiple hidden></label>`;
+  }
   $('#tabbody').innerHTML = `
-    <div class="card dropzone" id="dropzone">
-      <div><b>Ajouter des ${label}</b></div>
-      <p class="hint" style="margin:6px 0 14px">Glisse tes fichiers <b>.jar</b> ici, ou choisis-les depuis ton ordinateur (128 Mo max par fichier).</p>
-      <label class="btn primary">${ic('download')} Choisir des fichiers<input type="file" id="file-input" accept=".jar" multiple hidden></label>
+    <div class="card ${S.jarSource === 'pc' ? 'dropzone' : ''}" id="${S.jarSource === 'pc' ? 'dropzone' : 'jar-card'}">
+      <div class="chart-head"><b>Ajouter des ${label}</b>
+        <div class="seg">${sources.map(([k, l]) => `<button type="button" class="seg-btn ${k === S.jarSource ? 'on' : ''}" data-act="jar-source" data-source="${k}">${l}</button>`).join('')}</div></div>
+      ${body}
       <div id="upload-state" style="margin-top:12px"></div>
     </div>
     <div class="section-title">Installés dans le dossier ${esc(kind)}</div>
     <div class="card" id="file-list"><div class="empty">Chargement…</div></div>
     <p class="hint" style="margin-top:12px">Les changements sont pris en compte au prochain redémarrage du serveur.</p>`;
   loadFiles();
+  if (S.jarSource === 'host') loadJarBrowse(S.jarBrowsePath || '');
+}
+
+// Message affiché après un ajout, avec un bouton pour redémarrer le serveur.
+function filesAdded(count) {
+  const state = $('#upload-state');
+  if (!state) return;
+  state.innerHTML = count ? `<div class="notice">${count} fichier${count > 1 ? 's' : ''} ajouté${count > 1 ? 's' : ''}. Redémarre le serveur pour les charger.
+    ${isUp(server(S.sel)) ? '<button class="btn" data-act="restart" style="margin-left:auto">Redémarrer</button>' : ''}</div>` : '';
+  loadFiles();
+}
+
+async function loadJarBrowse(path) {
+  const box = $('#jar-browse');
+  if (!box) return;
+  S.jarBrowsePath = path;
+  box.innerHTML = '<div class="empty">Chargement…</div>';
+  let data;
+  try { data = await api(`/import/browse?path=${encodeURIComponent(path)}`); }
+  catch (e) { box.innerHTML = `<div class="banner">${esc(e.message)}</div><button class="btn" data-act="jar-browse" data-path="">Revenir au début</button>`; return; }
+  if (S.jarBrowsePath !== path || !$('#jar-browse')) return;
+  let acc = '';
+  const crumbs = data.path.split('/').filter(Boolean).map((p) => { acc += `/${p}`; return `<span class="crumb-sep">›</span><button type="button" class="crumb" data-act="jar-browse" data-path="${esc(acc)}">${esc(p)}</button>`; }).join('');
+  box.innerHTML = `<div class="crumbs" style="margin:0 0 8px"><button type="button" class="crumb" data-act="jar-browse" data-path="">Machine</button>${crumbs}</div>
+    <div class="fs-card" style="border:1px solid var(--line);border-radius:12px;max-height:320px;overflow-y:auto;background:#fff">
+      <table class="fs-table"><tbody>
+      ${data.path ? `<tr class="click" data-act="jar-browse" data-path="${esc(data.parent || '')}"><td colspan="2"><span class="fs-name">${ic('up', 18)} <span>..</span></span></td></tr>` : ''}
+      ${data.dirs.map((d) => `<tr><td colspan="2"><button type="button" class="fs-name" data-act="jar-browse" data-path="${esc(data.path ? `${data.path}/${d}` : d)}">${ic('folder', 18)} <span>${esc(d)}</span></button></td></tr>`).join('')}
+      ${(data.jars || []).map((j) => `<tr><td><label class="check"><input type="checkbox" data-jar="${esc(`${data.path}/${j.name}`)}"> ${esc(j.name)}</label></td>
+        <td class="fs-size">${fmtBytes(j.size)}</td></tr>`).join('')}
+      </tbody></table>${data.dirs.length || (data.jars || []).length ? '' : '<div class="empty">Dossier vide.</div>'}</div>
+    ${(data.jars || []).length ? `<div style="margin-top:12px"><button type="button" class="btn primary" data-act="jar-host-import">${ic('download')} Importer la sélection</button></div>` : ''}`;
 }
 
 async function loadFiles() {
@@ -1279,6 +1339,19 @@ async function watchUpdate() {
 }
 
 const ACTIONS = {
+  'jar-source': (btn) => { S.jarSource = btn.dataset.source; mountFiles(server(S.sel)); },
+  'jar-browse': (btn) => loadJarBrowse(btn.dataset.path),
+  'jar-host-import': async (btn) => {
+    const paths = [...document.querySelectorAll('#jar-browse [data-jar]:checked')].map((c) => c.dataset.jar);
+    if (!paths.length) { toast('Coche au moins un fichier .jar.', true); return; }
+    const kind = filesKind(server(S.sel).spec);
+    btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Copie…';
+    try {
+      const { imported } = await api(`/servers/${encodeURIComponent(S.sel)}/files/${kind}/host`, { method: 'POST', body: { paths } });
+      filesAdded(imported.length);
+      loadJarBrowse(S.jarBrowsePath || '');
+    } catch (e) { toast(e.message, true); btn.disabled = false; btn.innerHTML = `${ic('download')} Importer la sélection`; }
+  },
   'cf-key': async () => {
     const { ok, value } = await askModal({ title: 'Clé API CurseForge', confirmLabel: 'Enregistrer',
       body: `<p style="margin:0 0 8px">Crée une clé gratuite sur <b>console.curseforge.com</b> (rubrique « API Keys »), puis colle-la ici.
@@ -1380,8 +1453,24 @@ const ACTIONS = {
     loadFs();
   },
   'backup-create': async () => {
-    try { await api(`/servers/${encodeURIComponent(S.sel)}/backups`, { method: 'POST' }); toast('Sauvegarde lancée'); }
-    catch (e) { toast(e.message, true); }
+    const { ok, value } = await askModal({ title: 'Créer une sauvegarde', confirmLabel: 'Sauvegarder',
+      input: { label: 'Description (optionnelle)', placeholder: 'ex. Avant la mise à jour 1.21, base terminée…' } });
+    if (!ok) return;
+    try {
+      await api(`/servers/${encodeURIComponent(S.sel)}/backups?note=${encodeURIComponent(value.trim())}`, { method: 'POST' });
+      toast('Sauvegarde lancée');
+    } catch (e) { toast(e.message, true); }
+    loadBackups();
+  },
+  'backup-note': async (btn) => {
+    const { ok, value } = await askModal({ title: 'Description de la sauvegarde', confirmLabel: 'Enregistrer',
+      body: '<p class="hint" style="margin:0">Laisse vide pour retirer la description.</p>',
+      input: { label: 'Description', value: btn.dataset.note, placeholder: 'ex. Avant la mise à jour 1.21' } });
+    if (!ok) return;
+    try {
+      await api(`/servers/${encodeURIComponent(S.sel)}/backups/${encodeURIComponent(btn.dataset.file)}/note`, { method: 'PUT', body: { note: value } });
+      toast('Description enregistrée');
+    } catch (e) { toast(e.message, true); }
     loadBackups();
   },
   'backup-del': async (btn) => {
@@ -1500,7 +1589,7 @@ const ACTIONS = {
       try {
         toast('Sauvegarde du monde en cours…');
         btn.innerHTML = '<span class="spin"></span> Sauvegarde…';
-        await backupAndWait('avant-modif');
+        await backupAndWait('avant-modif', changeSummary(server(S.sel)?.spec || {}, spec));
         btn.innerHTML = '<span class="spin"></span> En cours…';
       } catch (e) {
         toast(`Sauvegarde impossible, changement annulé : ${e.message}`, true);
@@ -1613,6 +1702,21 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('submit', async (e) => {
+  if (e.target.id === 'jar-url-form') {
+    e.preventDefault();
+    const input = $('#jar-url'), btn = $('#jar-url-btn'), url = input.value.trim();
+    if (!url) return;
+    const kind = filesKind(server(S.sel).spec);
+    btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Téléchargement…';
+    try {
+      const r = await api(`/servers/${encodeURIComponent(S.sel)}/files/${kind}/url`, { method: 'POST', body: { url } });
+      input.value = '';
+      toast(`${r.name} ajouté`);
+      filesAdded(1);
+    } catch (err) { toast(err.message, true); }
+    if ($('#jar-url-btn')) { $('#jar-url-btn').disabled = false; $('#jar-url-btn').innerHTML = `${ic('download')} Télécharger`; }
+    return;
+  }
   if (e.target.id !== 'cmd-form') return;
   e.preventDefault();
   const input = $('#cmd');

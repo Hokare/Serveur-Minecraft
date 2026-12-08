@@ -257,13 +257,14 @@ class Uploads:
 
     def browse(self, path: str) -> dict:
         if not path or path == "/":
-            return {"path": "", "dirs": list(BROWSE_ROOTS), "server": None}
+            return {"path": "", "dirs": list(BROWSE_ROOTS), "server": None, "jars": []}
         path = self.check_host_path(path)
         me = self.m._self_container()
         if me is None:
             raise PanelError(501, "Parcourir les dossiers nécessite que le panel tourne via docker compose.")
         markers = [m for _, group in TYPE_MARKERS for m in group] + ["server.properties", "level.dat"]
         script = ('for d in /browse/*/ /browse/.[!.]*/; do [ -d "$d" ] && printf "D\\t%s\\n" "$(basename "$d")"; done; '
+                  'for f in /browse/*.jar; do [ -f "$f" ] && printf "J\\t%s\\t%s\\n" "$(wc -c < "$f")" "$(basename "$f")"; done; '
                   'for m in "$@"; do [ -e "/browse/$m" ] && printf "M\\t%s\\n" "$m"; done; '
                   '[ -f /browse/logs/latest.log ] && grep -h "Starting minecraft server version" /browse/logs/latest.log | tail -n 1 '
                   '| sed "s/^/V\\t/"; '
@@ -279,7 +280,7 @@ class Uploads:
                 network_mode="none", user="0", remove=True)
         except (ContainerError, APIError) as exc:
             raise PanelError(404, f"Dossier inaccessible : {path}") from exc
-        dirs, found = [], set()
+        dirs, found, jars = [], set(), []
         versions: dict[str, str | None] = {}
         for line in out.decode("utf-8", errors="replace").splitlines():
             tag, _, value = line.partition("\t")
@@ -287,6 +288,10 @@ class Uploads:
                 dirs.append(value)
             elif tag == "M":
                 found.add(value)
+            elif tag == "J":
+                size, _, jar = value.partition("\t")
+                if jar and size.strip().isdigit():
+                    jars.append({"name": jar, "size": int(size)})
             elif tag == "V":
                 versions["log"] = mcversion.from_log(value)
             elif tag == "H":
@@ -302,6 +307,7 @@ class Uploads:
             server = {"type": guess_type(found.__contains__), "version": version}
         return {"path": path, "parent": "" if path in BROWSE_ROOTS else path.rsplit("/", 1)[0],
                 "dirs": sorted(dirs, key=str.lower), "server": server,
+                "jars": sorted(jars, key=lambda j: j["name"].lower()),
                 "world": "level.dat" in found}
 
     def from_folder(self, path: str, name: str, server_type: str, version: str, memory: str,

@@ -171,5 +171,18 @@ class CurseForgeKey(BaseModel):
     api_key: str = Field(default="", max_length=200)
 
 
+class JarUrlBody(BaseModel):
+    url: str = Field(min_length=8, max_length=2000)
+    filename: str | None = Field(default=None, max_length=200)
+
+
+class HostJarsBody(BaseModel):
+    paths: list[str] = Field(min_length=1, max_length=50)
+
+
+class BackupNote(BaseModel):
+    note: str = Field(default="", max_length=500)
+
+
 class CommandBody(BaseModel):
     command: str = Field(min_length=1, max_length=500)

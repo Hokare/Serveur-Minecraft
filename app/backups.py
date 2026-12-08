@@ -5,6 +5,7 @@ L'archive est produite par un conteneur jetable qui voit à la fois le /data du 
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import threading
@@ -21,6 +22,7 @@ REASONS = ("manuelle", "avant-modif", "avant-restauration")
 FILE_RE = re.compile(r"^([a-z0-9][a-z0-9_-]{0,30})-(\d{8})-(\d{6})-(manuelle|avant-modif|avant-restauration)\.tar\.gz$")
 # Fichiers inutiles ou régénérés automatiquement : on ne les sauvegarde pas.
 EXCLUDES = ("./logs", "./cache", "./crash-reports")
+NOTE_MAX = 200
 
 _NO_PANEL_CONTAINER = ("Les sauvegardes nécessitent que le panel tourne via le docker-compose.yml fourni "
                        "(volume de données monté sur /data).")
@@ -77,19 +79,62 @@ class Backups:
             raise PanelError(404, "Sauvegarde introuvable.")
         return path
 
+    # ------------------------------------------------------------------ descriptions
+    def _notes_file(self, name: str) -> Path:
+        return self._dir(name) / "notes.json"
+
+    def notes(self, name: str) -> dict[str, str]:
+        try:
+            data = json.loads(self._notes_file(name).read_text(encoding="utf-8"))
+            return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)} if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _write_notes(self, name: str, notes: dict[str, str]) -> None:
+        path = self._notes_file(name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(notes, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+
+    def set_note(self, name: str, filename: str, note: str) -> str:
+        self.path(name, filename)                       # la sauvegarde doit exister
+        note = " ".join((note or "").split())[:NOTE_MAX]  # une ligne, longueur bornée
+        with self._lock:
+            notes = self.notes(name)
+            if note:
+                notes[filename] = note
+            else:
+                notes.pop(filename, None)
+            self._write_notes(name, notes)
+        return note
+
+    def _note_quietly(self, name: str, filename: str, note: str) -> None:
+        """Une description qui ne peut pas être enregistrée ne doit jamais faire échouer une sauvegarde."""
+        try:
+            self.set_note(name, filename, note)
+        except (PanelError, OSError):
+            pass
+
     def list(self, name: str) -> list[dict]:
         out = []
         folder = self._dir(name)
+        notes = self.notes(name)
         if folder.is_dir():
             for entry in folder.iterdir():
                 m = FILE_RE.match(entry.name)
                 if m and m.group(1) == name and entry.is_file():
                     stat = entry.stat()
-                    out.append({"file": entry.name, "size": stat.st_size, "created": stat.st_mtime, "reason": m.group(4)})
+                    out.append({"file": entry.name, "size": stat.st_size, "created": stat.st_mtime, "reason": m.group(4),
+                                "note": notes.get(entry.name, "")})
         return sorted(out, key=lambda b: b["created"], reverse=True)
 
     def delete(self, name: str, filename: str) -> None:
         self.path(name, filename).unlink()
+        with self._lock:
+            notes = self.notes(name)
+            if notes.pop(filename, None) is not None:
+                self._write_notes(name, notes)
 
     def status(self, name: str) -> dict:
         self.m._get(name)      # 404 si le serveur n'existe pas
@@ -128,7 +173,9 @@ class Backups:
         self.path(name, filename)   # valide le nom et l'existence
         container = self.m._get(name)
         was_running = container.status in ("running", "restarting")
-        self._create_sync(name, "avant-restauration")        # filet de sécurité
+        safety = self._create_sync(name, "avant-restauration")        # filet de sécurité
+        restored = self.notes(name).get(filename)
+        self._note_quietly(name, safety, f"État avant la restauration de « {restored or filename} »")
         if was_running:
             container.stop(timeout=STOP_TIMEOUT)
         # L'archive est testée AVANT d'effacer quoi que ce soit.
@@ -159,12 +206,18 @@ class Backups:
         threading.Thread(target=work, name=f"backup-{name}", daemon=True).start()
         return self.jobs[name]
 
-    def start_create(self, name: str, reason: str = "manuelle") -> dict:
+    def start_create(self, name: str, reason: str = "manuelle", note: str = "") -> dict:
         if reason not in REASONS:
             raise PanelError(400, "Motif de sauvegarde inconnu.")
         self.m._get(name)
         self._backup_mount()
-        return self._spawn(name, "Sauvegarde en cours", lambda: self._create_sync(name, reason))
+
+        def work() -> None:
+            filename = self._create_sync(name, reason)
+            if note.strip():
+                self._note_quietly(name, filename, note)
+
+        return self._spawn(name, "Sauvegarde en cours", work)
 
     def start_restore(self, name: str, filename: str) -> dict:
         self.path(name, filename)

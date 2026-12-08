@@ -9,10 +9,13 @@ import shlex
 import socket
 import tarfile
 import threading
+import urllib.error
+import urllib.parse
 import urllib.request
 
 import docker
 from docker.errors import APIError, ContainerError, DockerException, ImageNotFound, NotFound
+from docker.types import Mount
 
 from .models import RouterSpec, ServerSpec
 
@@ -431,6 +434,58 @@ class Manager:
             c.put_archive("/data", buf.getvalue())
         except APIError as exc:
             raise PanelError(500, exc.explanation or str(exc)) from exc
+
+    def download_file(self, name: str, kind: str, url: str, filename: str | None = None,
+                      limit: int = 128 * 1024 * 1024) -> str:
+        """Télécharge un .jar depuis une URL (http/https) et l'installe comme un envoi depuis le PC."""
+        self._check_kind(kind)
+        self._get(name)
+        parsed = urllib.parse.urlparse(url.strip())
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise PanelError(400, "Adresse invalide : elle doit commencer par http:// ou https://.")
+        request = urllib.request.Request(url.strip(), headers={"User-Agent": "mc-panel", "Accept": "*/*"})
+        try:
+            with urllib.request.urlopen(request, timeout=30) as resp:   # noqa: S310 - schéma vérifié ci-dessus
+                if not filename:
+                    disposition = resp.headers.get("Content-Disposition", "")
+                    match = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)"?', disposition, re.I)
+                    filename = urllib.parse.unquote(match.group(1)) if match else \
+                        urllib.parse.unquote(urllib.parse.urlparse(resp.geturl()).path.rsplit("/", 1)[-1])
+                if int(resp.headers.get("Content-Length") or 0) > limit:
+                    raise PanelError(413, f"Fichier trop gros (limite {limit // 1024 // 1024} Mo).")
+                data = resp.read(limit + 1)
+        except PanelError:
+            raise
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            raise PanelError(502, f"Téléchargement impossible : {exc}") from exc
+        if len(data) > limit:
+            raise PanelError(413, f"Fichier trop gros (limite {limit // 1024 // 1024} Mo).")
+        filename = (filename or "").strip()
+        if not filename.lower().endswith(".jar"):
+            raise PanelError(400, "Le lien ne mène pas à un fichier .jar. Utilise un lien de téléchargement direct "
+                                  "(ex. le lien « Download » d'une version sur Modrinth).")
+        if not data.startswith(b"PK\x03\x04"):
+            raise PanelError(400, "Le fichier reçu n'est pas un .jar (c'est sans doute une page web : utilise le lien "
+                                  "de téléchargement direct).")
+        self.upload_file(name, kind, filename, data)
+        return filename
+
+    def import_host_jar(self, name: str, kind: str, host_path: str) -> str:
+        """Copie un .jar présent sur la machine (chemin déjà validé) dans plugins/ ou mods/ du serveur."""
+        self._check_kind(kind)
+        filename = host_path.rsplit("/", 1)[-1]
+        self._check_jar_name(filename)
+        c = self._get(name)
+        try:
+            self.client.containers.run(
+                image=c.attrs["Image"],
+                entrypoint=["sh", "-c", 'mkdir -p "/data/$1" && cp /src.jar "/data/$1/$2" && chown 1000:1000 "/data/$1" "/data/$1/$2"',
+                            "sh", kind, filename],
+                volumes_from=[c.id], mounts=[Mount(target="/src.jar", source=host_path, type="bind", read_only=True)],
+                network_mode="none", user="0", remove=True)
+        except (ContainerError, APIError) as exc:
+            raise PanelError(500, f"Copie impossible de {host_path} : {getattr(exc, 'explanation', None) or exc}") from exc
+        return filename
 
     def delete_file(self, name: str, kind: str, filename: str) -> None:
         self._check_kind(kind)

@@ -224,6 +224,15 @@ button.fs-name:hover span { text-decoration: underline; }
   border: 1px solid var(--line); border-radius: 10px; background: #fff; }
 .cf-key .hint { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; color: var(--ink-2); }
 .cf-key .led { width: 8px; height: 8px; border-radius: 50%; }
+.backup-cell { white-space: normal; min-width: 180px; }
+.backup-note {
+  display: inline-flex; align-items: center; gap: 5px; margin-top: 3px; padding: 0; border: 0; background: none; cursor: pointer;
+  font-size: 13px; color: var(--ink-2); text-align: left; max-width: 360px;
+}
+.backup-note span { overflow: hidden; text-overflow: ellipsis; }
+.backup-note .i { color: var(--muted); flex: none; }
+.backup-note.empty { color: var(--muted); }
+.backup-note:hover span { text-decoration: underline; }
 .import-btn { width: 100%; justify-content: center; margin: 8px 0 0; }
 .import-card { margin-bottom: 16px; }
 .banner.calm { background: #ece7d8; color: var(--ink-2); font-size: 14px; padding: 9px 14px; margin-bottom: 10px; }

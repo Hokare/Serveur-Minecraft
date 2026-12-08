@@ -6,7 +6,7 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -17,8 +17,8 @@ from .backups import Backups
 from .files import FileManager
 from .importer import Importer
 from .dockerops import ROUTER_IMAGE, SERVER_IMAGE, Manager, PanelError
-from .models import (AccountUpdate, CommandBody, CurseForgeKey, FileCreate, FileRename, FileWrite, FolderImportBody, ImportBody,
-                     NewImportBody, PlayerBody, RouterSpec, ServerSpec)
+from .models import (AccountUpdate, BackupNote, CommandBody, CurseForgeKey, FileCreate, FileRename, FileWrite, FolderImportBody,
+                     HostJarsBody, ImportBody, JarUrlBody, NewImportBody, PlayerBody, RouterSpec, ServerSpec)
 from .monitor import ROUTER_KEY, Monitor, host_stats
 from .settings import PanelSettings
 from .uploads import MAX_FILES, MAX_TOTAL, Uploads
@@ -198,8 +198,13 @@ def backups_status(name: str):
 
 
 @app.post("/api/servers/{name}/backups")
-def backups_create(name: str, reason: str = "manuelle"):
-    return backups.start_create(name, reason)
+def backups_create(name: str, reason: str = "manuelle", note: str = Query(default="", max_length=500)):
+    return backups.start_create(name, reason, note)
+
+
+@app.put("/api/servers/{name}/backups/{filename}/note")
+def backups_note(name: str, filename: str, body: BackupNote):
+    return {"note": backups.set_note(name, filename, body.note)}
 
 
 @app.get("/api/servers/{name}/backups/{filename}")
@@ -239,6 +244,17 @@ async def upload_file(name: str, kind: str, filename: str, request: Request):
             raise PanelError(413, f"Fichier trop gros (limite {MAX_UPLOAD // 1024 // 1024} Mo).")
     await run_in_threadpool(manager.upload_file, name, kind, filename, bytes(data))
     return {"ok": True}
+
+
+@app.post("/api/servers/{name}/files/{kind}/url")
+def download_jar(name: str, kind: str, body: JarUrlBody):
+    return {"name": manager.download_file(name, kind, body.url, body.filename, MAX_UPLOAD)}
+
+
+@app.post("/api/servers/{name}/files/{kind}/host")
+def import_host_jars(name: str, kind: str, body: HostJarsBody):
+    paths = [uploads.check_host_path(p) for p in body.paths]   # tout est validé avant la moindre copie
+    return {"imported": [manager.import_host_jar(name, kind, p) for p in paths]}
 
 
 @app.delete("/api/servers/{name}/files/{kind}")
