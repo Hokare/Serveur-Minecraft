@@ -299,7 +299,18 @@ button.fs-name:hover span { text-decoration: underline; }
 .cmd-item { display: flex; justify-content: space-between; gap: 14px; padding: 6px 10px; border-radius: 8px; cursor: pointer; font-size: 13.5px; }
 .cmd-item:hover, .cmd-item.on { background: var(--hover); }
 .cmd-item .hint { font-family: var(--mono); font-size: 12px; text-align: right; }
-.cmd-usage { margin-top: 6px; min-height: 18px; font-size: 13px; }
+.cmd-usage { margin-top: 6px; min-height: 18px; font-size: 13px; flex: 1; line-height: 1.6; }
+.cmd-tools { display: flex; align-items: flex-start; gap: 12px; }
+.cmd-tools .btn { margin-top: 6px; flex: none; }
+.cmd-list { margin-top: 10px; max-height: 340px; overflow-y: auto; padding: 12px 14px; }
+.cmd-list[hidden] { display: none; }
+.cmd-list-head { margin-bottom: 6px; font-size: 14px; }
+.cmd-row {
+  display: flex; justify-content: space-between; gap: 16px; width: 100%; border: 0; background: none; cursor: pointer;
+  padding: 6px 8px; border-radius: 8px; text-align: left; font-size: 13.5px;
+}
+.cmd-row:hover { background: var(--hover); }
+.cmd-row .hint { font-family: var(--mono); font-size: 12px; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cmd-usage b { color: var(--ink); }
 .cmd-out { font: 12.5px var(--mono); color: var(--muted); margin-top: 8px; white-space: pre-wrap; }
 

@@ -929,7 +929,9 @@ function mountServer() {
       <form class="cmd" id="cmd-form"><div class="cmd-field"><div class="cmd-suggest" id="cmd-suggest" hidden></div>
         <input id="cmd" placeholder="Commande (ex. list, say Bonjour, op pseudo) — Tab pour compléter" autocomplete="off" spellcheck="false"></div>
         <button class="btn primary">Envoyer</button></form>
-      <div class="cmd-usage hint" id="cmd-usage"></div>
+      <div class="cmd-tools"><div class="cmd-usage hint" id="cmd-usage"></div>
+        <button type="button" class="btn" data-act="cmd-list">${ic('terminal')} Commandes disponibles</button></div>
+      <div class="card cmd-list" id="cmd-list" hidden></div>
       <div class="cmd-out" id="cmd-out"></div>`;
   } else if (S.tab === 'settings') {
     $('#tabbody').innerHTML = serverForm(s.spec, false);

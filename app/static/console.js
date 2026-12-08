@@ -65,7 +65,18 @@ const COMMANDS = {
   'whitelist-reload': [],
 };
 
-const consoleState = { extra: [], players: [], playersAt: 0, helpFor: null, index: -1, history: [], historyPos: -1 };
+// Commandes de Minecraft lui-même : sert à ne pas les présenter comme des commandes de mods.
+const VANILLA = new Set(['advancement', 'attribute', 'ban', 'ban-ip', 'banlist', 'bossbar', 'clear', 'clone', 'damage',
+  'data', 'datapack', 'debug', 'defaultgamemode', 'deop', 'difficulty', 'effect', 'enchant', 'execute', 'experience', 'fill',
+  'fillbiome', 'forceload', 'function', 'gamemode', 'gamerule', 'give', 'help', 'item', 'jfr', 'kick', 'kill', 'list',
+  'locate', 'loot', 'me', 'msg', 'op', 'pardon', 'pardon-ip', 'particle', 'perf', 'place', 'playsound', 'publish', 'random',
+  'recipe', 'reload', 'return', 'ride', 'rotate', 'save-all', 'save-off', 'save-on', 'say', 'schedule', 'scoreboard', 'seed',
+  'setblock', 'setidletimeout', 'setworldspawn', 'spawnpoint', 'spectate', 'spreadplayers', 'stop', 'stopsound', 'summon',
+  'tag', 'team', 'teammsg', 'teleport', 'tell', 'tellraw', 'test', 'tick', 'time', 'title', 'tm', 'tp', 'transfer',
+  'trigger', 'w', 'weather', 'whitelist', 'worldborder', 'xp']);
+
+const consoleState = { extra: [], players: [], playersAt: 0, helpFor: null, index: -1, history: [], historyPos: -1,
+  usages: {}, detailed: new Set() };
 
 // Joueurs en ligne (via « list ») et commandes des plugins/mods (via « help »), récupérés sans gêner l'utilisateur.
 async function consoleRefresh(force = false) {
@@ -79,12 +90,98 @@ async function consoleRefresh(force = false) {
     consoleState.players = names.split(',').map((n) => n.trim()).filter((n) => /^[A-Za-z0-9_]{1,16}$/.test(n));
   }
   if (consoleState.helpFor !== S.sel) {
-    consoleState.helpFor = S.sel;
-    const out = await run('help');
-    const found = new Set();
-    for (const m of out.matchAll(/(?:^|[\s\n])\/([a-z][a-z0-9_.-]*)(?=[\s:]|$)/gim)) found.add(m[1].toLowerCase());
-    consoleState.extra = [...found].filter((n) => !(n in COMMANDS)).sort();
+    // « minecraft:help » liste toutes les commandes enregistrées (jeu, mods, et plugins sur Paper) avec leur syntaxe ;
+    // « help » sert de repli (sur Paper, c'est l'aide paginée de Bukkit).
+    let out = await run('minecraft:help');
+    if (!parseUsages(out).length) out = await run('help');
+    const lines = parseUsages(out);
+    if (lines.length) {                    // serveur arrêté ou en démarrage : on réessaiera plus tard
+      consoleState.helpFor = S.sel;
+      consoleState.usages = {};
+      consoleState.detailed = new Set();
+      addUsages(lines);
+      consoleState.extra = Object.keys(consoleState.usages).filter((n) => !(n in COMMANDS)).sort();
+    }
   }
+}
+
+/* ---------- Syntaxe des commandes des mods (format « Brigadier » renvoyé par help) ---------- */
+
+// « /forge (tps|track) <x> /mod list » -> ["forge (tps|track) <x>", "mod list"] (la sortie RCON peut coller les lignes).
+function parseUsages(text) {
+  const t = cleanLog(text || '').replace(/(^|[\s)\]>])\/(?=[a-z0-9_.-]+(?:[\s(<[]|$))/gi, '$1\n/');
+  return t.split('\n').map((l) => l.trim()).filter((l) => /^\/[a-z0-9_.-]+/i.test(l)).map((l) => l.slice(1).replace(/\s+/g, ' '));
+}
+
+function addUsages(lines) {
+  for (const line of lines) {
+    const name = line.split(' ')[0].toLowerCase().replace(/:$/, '');
+    if (!name || name.includes(':')) continue;                 // doublons « mod:commande »
+    const list = (consoleState.usages[name] = consoleState.usages[name] || []);
+    if (!list.includes(line)) list.push(line);
+  }
+}
+
+// Découpe une syntaxe en éléments, sans couper l'intérieur des (…), <…> et […].
+function usageTokens(line) {
+  const tokens = [];
+  let depth = 0, cur = '';
+  for (const ch of line) {
+    if ('([<'.includes(ch)) depth++;
+    if (')]>'.includes(ch)) depth--;
+    if (ch === ' ' && depth <= 0) { if (cur) tokens.push(cur); cur = ''; } else cur += ch;
+  }
+  if (cur) tokens.push(cur);
+  return tokens.slice(1);                                      // sans le nom de la commande
+}
+
+// Ce qu'accepte un élément : mots fixes possibles, et s'il accepte aussi une valeur libre.
+function tokenInfo(token) {
+  const inner = token.replace(/^\[(.*)\]$/, '$1');
+  if (/^\(.*\)$/.test(inner)) {
+    const alts = inner.slice(1, -1).split('|').map((a) => a.trim().split(' ')[0]);
+    return { literals: alts.filter((a) => !a.startsWith('<')), free: alts.some((a) => a.startsWith('<')), name: inner };
+  }
+  if (inner.startsWith('<')) return { literals: [], free: true, name: inner };
+  return { literals: [inner], free: false, name: inner };
+}
+
+async function loadDetails(command) {
+  if (consoleState.detailed.has(command) || !S.sel) return;
+  consoleState.detailed.add(command);
+  const out = await api(`/servers/${encodeURIComponent(S.sel)}/command`, { method: 'POST', body: { command: `minecraft:help ${command}` } })
+    .then((r) => r.output).catch(() => '');
+  addUsages(parseUsages(out).filter((l) => l.toLowerCase().startsWith(command)));
+  consoleRender();
+}
+
+// Suggestions pour une commande de mod : on suit chaque syntaxe connue avec les mots déjà tapés.
+function modSuggest(command, words) {
+  if (!consoleState.detailed.has(command)) loadDetails(command);
+  const typed = words.slice(1, -1).map((w) => w.toLowerCase());
+  const current = words[words.length - 1].toLowerCase();
+  const values = new Set(), lines = [];
+  for (const line of consoleState.usages[command] || []) {
+    const tokens = usageTokens(line);
+    const fits = typed.every((w, i) => {
+      if (!tokens[i]) return false;
+      const t = tokenInfo(tokens[i]);
+      return t.free || t.literals.some((l) => l.toLowerCase() === w);
+    });
+    if (!fits) continue;
+    const next = tokens[typed.length];
+    lines.push(tokens.map((t, i) => (i === typed.length ? `<b>${esc(t)}</b>` : esc(t))).join(' '));
+    if (!next) continue;
+    const info = tokenInfo(next);
+    info.literals.forEach((l) => values.add(l));
+    if (info.free && /target|player|joueur|entit/i.test(info.name)) {
+      [...consoleState.players, '@a', '@p', '@r', '@s', '@e'].forEach((p) => values.add(p));
+    }
+  }
+  const items = [...values].filter((v) => v.toLowerCase().startsWith(current) && v.toLowerCase() !== current)
+    .slice(0, 40).map((v) => ({ value: v, hint: '' }));
+  const shown = [...new Set(lines)].slice(0, 3);
+  return { items, usage: shown.length ? shown.map((l) => `<span class="mono">${esc(command)}</span> ${l}`).join('<br>') : '' };
 }
 
 function argSpec(command, index, words) {
@@ -106,17 +203,25 @@ function consoleSuggest(text) {
   if (words.length === 1) {
     const q = current.toLowerCase();
     const names = [...Object.keys(COMMANDS), ...consoleState.extra].filter((n) => n.startsWith(q)).sort();
+    const hint = (n) => (COMMANDS[n] ? usage(n) : esc(rootUsage(n)));
     return {
-      items: q || names.length < 60 ? names.slice(0, 40).map((n) => ({ value: n, hint: usage(n) })) : [],
+      items: q || names.length < 60 ? names.slice(0, 40).map((n) => ({ value: n, hint: hint(n) })) : [],
       usage: names.length === 1 || COMMANDS[q] ? usage(COMMANDS[q] ? q : names[0], -1) : '',
     };
   }
   const command = words[0].toLowerCase();
+  if (!COMMANDS[command] && consoleState.usages?.[command]) return modSuggest(command, words);
   const index = words.length - 2;
   const spec = argSpec(command, index, words);
   const items = argValues(spec).filter((v) => v.toLowerCase().startsWith(current.toLowerCase()) && v !== current)
     .slice(0, 40).map((v) => ({ value: v, hint: '' }));
   return { items, usage: COMMANDS[command] ? usage(command, index, words) : '' };
+}
+
+// Syntaxe générale d'une commande de mod (première ligne renvoyée par help, sans le nom).
+function rootUsage(command) {
+  const line = (consoleState.usages?.[command] || [])[0] || '';
+  return line.split(' ').slice(1).join(' ');
 }
 
 function usage(command, active = -2, words = [command]) {
@@ -196,6 +301,35 @@ document.addEventListener('mousedown', (e) => {
   e.preventDefault();                                   // garde le focus dans le champ
   consoleAccept(Number(item.dataset.i));
 });
+
+// Liste de toutes les commandes disponibles sur ce serveur (mods et plugins d'abord).
+ACTIONS['cmd-list'] = async () => {
+  const box = $('#cmd-list');
+  if (!box) return;
+  if (!box.hidden) { box.hidden = true; return; }
+  box.hidden = false;
+  box.innerHTML = '<div class="empty">Chargement des commandes du serveur…</div>';
+  await consoleRefresh();
+  if (!$('#cmd-list')) return;
+  const mods = consoleState.extra.filter((n) => !VANILLA.has(n));
+  const vanilla = [...new Set([...Object.keys(COMMANDS), ...consoleState.extra.filter((n) => VANILLA.has(n))])].sort();
+  const row = (name, hint) => `<button type="button" class="cmd-row" data-act="cmd-pick" data-cmd="${esc(name)}">
+    <span class="mono">${esc(name)}</span><span class="hint">${hint}</span></button>`;
+  box.innerHTML = `
+    <div class="cmd-list-head"><b>Mods et plugins</b> <span class="hint">(${mods.length})</span></div>
+    ${mods.length ? mods.map((n) => row(n, esc(rootUsage(n)))).join('')
+      : '<div class="empty">Aucune commande de mod ou de plugin trouvée. Le serveur doit être démarré.</div>'}
+    <div class="cmd-list-head" style="margin-top:12px"><b>Minecraft</b> <span class="hint">(${vanilla.length})</span></div>
+    ${vanilla.map((n) => row(n, COMMANDS[n] ? usage(n) : esc(rootUsage(n)))).join('')}`;
+};
+
+ACTIONS['cmd-pick'] = (btn) => {
+  const input = $('#cmd');
+  input.value = `${btn.dataset.cmd} `;
+  input.focus();
+  consoleRender();
+  if (!COMMANDS[btn.dataset.cmd]) loadDetails(btn.dataset.cmd);
+};
 
 // Appelé par app.js après l'envoi d'une commande.
 function consoleSent(command) {
