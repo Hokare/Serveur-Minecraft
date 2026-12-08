@@ -716,7 +716,7 @@ function fsEditor() {
       <div style="display:flex;gap:8px;align-items:center"><span class="hint" id="fs-dirty"></span>
         <button class="btn" data-act="fs-close">Fermer</button>
         <button class="btn primary" data-act="fs-save">${ic('save')} Enregistrer</button></div></div>
-    ${props ? '<div class="banner" style="margin:12px 0 0">Ce fichier est <b>régénéré au démarrage</b> à partir des paramètres du serveur : tes changements seront écrasés. Modifie plutôt l\'onglet Paramètres du serveur.</div>' : ''}
+    ${props ? '<div class="banner calm" style="margin:12px 0 0">Les réglages courants (MOTD, difficulté, mode, joueurs max, PvP…) modifiés ici sont <b>repris automatiquement</b> dans les Paramètres du serveur et conservés au redémarrage. Le serveur doit être démarré pour que la reprise se fasse.</div>' : ''}
     <textarea id="fs-editor" class="editor" spellcheck="false" wrap="off">${esc(f.original)}</textarea>
     <p class="hint" style="margin:10px 0 0">Ctrl+S pour enregistrer. ${running ? 'Le serveur tourne : redémarre-le pour appliquer, et sache que le jeu peut réécrire certains fichiers.' : 'Les changements seront pris en compte au prochain démarrage.'}</p></div>`;
   $('#fs-editor').addEventListener('input', fsMarkDirty);
@@ -733,6 +733,7 @@ async function fsSave() {
     S.fsFile.original = content;
     fsMarkDirty();
     toast('Fichier enregistré');
+    if (['server.properties', 'ops.json', 'whitelist.json'].includes(S.fsFile.path)) syncServer();
     return true;
   } catch (e) { toast(e.message, true); return false; }
 }
@@ -936,10 +937,32 @@ function mountServer() {
   }
 }
 
+// Type et version réellement utilisés (« LATEST » remplacé par le panel une fois le serveur démarré).
+function typeLabel(s) {
+  const env = s.spec.env || {}, t = String(env.TYPE || 'VANILLA').toUpperCase();
+  const packs = { AUTO_CURSEFORGE: 'Modpack CurseForge', MODRINTH: 'Modpack Modrinth' };
+  if (packs[t]) {
+    const r = s.resolved || {};
+    return `${packs[t]}${r.type ? ` · ${r.type}` : ''}${r.version ? ` ${r.version}` : ''}`;
+  }
+  const v = String(env.VERSION || '');
+  return `${t} ${v && v.toUpperCase() !== 'LATEST' ? v : '(dernière version)'}`;
+}
+
+// Reprend aussitôt dans les paramètres ce qui vient de changer sur le serveur.
+async function syncServer() {
+  if (!S.sel) return;
+  try {
+    const { changed } = await api(`/servers/${encodeURIComponent(S.sel)}/sync`, { method: 'POST' });
+    if (changed) { S.ov = await api('/overview'); renderPanel(); }
+  } catch { /* serveur arrêté : la synchronisation se fera au prochain démarrage */ }
+}
+
 function liveServerHead(s) {
   const st = statusOf(s), up = isUp(s), b = S.busy ? 'disabled' : '';
   $('#head').innerHTML = `<div class="page-head"><h2>${esc(s.name)}</h2>
     <span class="pill"><span class="led ${st.key}"></span>${st.label}${up ? ` · ${ago(s.started_at)}` : ''}</span>
+    <span class="pill" title="Type et version utilisés">${esc(typeLabel(s))}</span>
     <span class="grow"></span>
     ${up ? `<button class="btn" ${b} data-act="restart">${ic('refresh')} Redémarrer</button><button class="btn" ${b} data-act="stop">${ic('stop')} Arrêter</button>`
          : `<button class="btn primary" ${b} data-act="start">${ic('play')} Démarrer</button>`}
@@ -1728,6 +1751,8 @@ document.addEventListener('submit', async (e) => {
   try {
     const { output } = await api(`/servers/${encodeURIComponent(S.sel)}/command`, { method: 'POST', body: { command } });
     $('#cmd-out').textContent = `> ${command}\n${cleanLog(output) || '(aucune réponse)'}`;
+    // Commandes qui modifient des réglages enregistrés dans des fichiers : on les reprend dans les paramètres.
+    if (/^(op|deop|whitelist)\b/.test(command)) setTimeout(syncServer, 1500);
   } catch (err) { toast(err.message, true); }
   updateLive();
 });

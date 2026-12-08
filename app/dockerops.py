@@ -57,6 +57,7 @@ class Manager:
         self._lock = threading.Lock()
         # Variables secrètes ajoutées au conteneur sans être stockées dans sa configuration (ex. clé CurseForge).
         self.secret_env = lambda spec: {}
+        self.spec_store = None   # SpecStore, branché par main.py
 
     # ------------------------------------------------------------------ connexion
     @property
@@ -163,12 +164,29 @@ class Manager:
         return c
 
     @staticmethod
-    def _spec_of(container) -> ServerSpec | None:
+    def _label_spec(container) -> ServerSpec | None:
         raw = container.labels.get(LABEL_SPEC)
         try:
             return ServerSpec.model_validate_json(raw) if raw else None
         except ValueError:
             return None
+
+    def _updates_of(self, container) -> dict:
+        """Mises à jour enregistrées par le panel pour ce conteneur (voir specstore)."""
+        if self.spec_store is None or container.labels.get(LABEL_KIND) != "server":
+            return {}
+        return self.spec_store.get(container.labels.get(LABEL_NAME, ""), container.id)
+
+    def _spec_of(self, container) -> ServerSpec | None:
+        """Configuration actuelle : celle du label, remplacée par la version mise à jour si elle existe."""
+        label = self._label_spec(container)
+        updated = self._updates_of(container).get("spec") if label is not None else None
+        if updated:
+            try:
+                return ServerSpec.model_validate(updated)
+            except ValueError:
+                pass
+        return label
 
     def _server_view(self, c) -> dict | None:
         spec = self._spec_of(c)
@@ -183,6 +201,7 @@ class Manager:
             "id": c.short_id,
             "ip": self.ip_of(c),
             "spec": spec.model_dump(),
+            "resolved": self._updates_of(c).get("resolved"),
         }
 
     # ------------------------------------------------------------------ serveurs
@@ -360,6 +379,8 @@ class Manager:
             pass
         try:
             c.remove(force=True)
+            if self.spec_store is not None:
+                self.spec_store.drop(name)
             if remove_data and spec and not spec.data_path and not spec.data_volume:   # données importées : conservées
                 try:
                     self.client.volumes.get(f"mc-data-{name}").remove()

@@ -66,6 +66,18 @@ son redémarrage automatique désactivé, puis renommé `…-avant-import` ; sup
 Les autres montages et ports (RCON, plugins vocaux…) ne sont pas repris. Si l'ancien serveur est géré par docker compose,
 retire-le de ce fichier. Les données importées ne sont jamais effacées par le bouton « Supprimer ».
 
+## Synchronisation avec le serveur
+
+Toutes les 30 s (et aussitôt après `/op`, `/deop`, `/whitelist` ou l'enregistrement d'un fichier dans l'explorateur), le panel
+reprend dans les paramètres ce qui a changé sur un serveur démarré :
+- `LATEST` est remplacé par la version réellement installée (le serveur ne changera donc plus de version tout seul) ;
+- pour un modpack, le type de serveur utilisé (Forge, NeoForge, Fabric…) et sa version sont affichés à côté de l'état ;
+- `server.properties` (MOTD, difficulté, mode, joueurs max, PvP…), `ops.json` et `whitelist.json` modifiés hors du panel.
+
+Ces mises à jour sont gardées dans le volume du panel (`/data/specs`), sans redémarrer le serveur ; elles sont appliquées
+au conteneur au prochain « Appliquer ». Limites : un serveur arrêté n'est pas synchronisé, et les réglages que le jeu ne
+garde pas dans ces fichiers (ex. `/difficulty`, enregistré dans le monde) ne sont pas repris.
+
 ## Sauvegardes et changements risqués
 
 - Onglet **Sauvegardes** d'un serveur : créer, télécharger, restaurer, supprimer. Une sauvegarde est une archive `.tar.gz`

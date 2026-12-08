@@ -21,6 +21,8 @@ from .models import (AccountUpdate, BackupNote, CommandBody, CurseForgeKey, File
                      HostJarsBody, ImportBody, JarUrlBody, NewImportBody, PlayerBody, RouterSpec, ServerSpec)
 from .monitor import ROUTER_KEY, Monitor, host_stats
 from .settings import PanelSettings
+from .specstore import SpecStore
+from .sync import ServerSync
 from .uploads import MAX_FILES, MAX_TOTAL, Uploads
 
 log = logging.getLogger("mc-panel")
@@ -44,6 +46,9 @@ def _secret_env(spec: ServerSpec) -> dict[str, str]:
 
 
 manager.secret_env = _secret_env
+spec_store = SpecStore(Path(os.environ.get("PANEL_DATA_DIR", "./data")))
+manager.spec_store = spec_store
+server_sync = ServerSync(manager, spec_store)
 monitor = Monitor(manager)
 backups = Backups(manager)
 fsm = FileManager(manager)
@@ -58,7 +63,9 @@ async def lifespan(_: FastAPI):
     except Exception:  # noqa: BLE001 - Docker peut être indisponible au démarrage
         pass
     monitor.start()
+    server_sync.start()
     yield
+    server_sync.stop()
     monitor.stop()
 
 
@@ -261,6 +268,12 @@ def import_host_jars(name: str, kind: str, body: HostJarsBody):
 def delete_file(name: str, kind: str, filename: str):
     manager.delete_file(name, kind, filename)
     return {"ok": True}
+
+
+@app.post("/api/servers/{name}/sync")
+def sync_server(name: str):
+    """Reprend tout de suite dans les paramètres ce qui a changé sur le serveur (après /op, /whitelist…)."""
+    return {"changed": server_sync.sync(name)}
 
 
 @app.get("/api/servers/{name}/banned")
