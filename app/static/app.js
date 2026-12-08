@@ -865,7 +865,10 @@ function mountServer() {
     mountBackups();
   } else if (S.tab === 'console') {
     $('#tabbody').innerHTML = `<pre class="console" id="log"></pre>
-      <form class="cmd" id="cmd-form"><input id="cmd" placeholder="Commande (ex. list, say Bonjour, op pseudo)" autocomplete="off"><button class="btn primary">Envoyer</button></form>
+      <form class="cmd" id="cmd-form"><div class="cmd-field"><div class="cmd-suggest" id="cmd-suggest" hidden></div>
+        <input id="cmd" placeholder="Commande (ex. list, say Bonjour, op pseudo) — Tab pour compléter" autocomplete="off" spellcheck="false"></div>
+        <button class="btn primary">Envoyer</button></form>
+      <div class="cmd-usage hint" id="cmd-usage"></div>
       <div class="cmd-out" id="cmd-out"></div>`;
   } else if (S.tab === 'settings') {
     $('#tabbody').innerHTML = serverForm(s.spec, false);
@@ -905,8 +908,8 @@ async function liveServer() {
       <div class="grid cols-2" style="margin-top:16px">
         <div class="card"><div class="chart-head"><h3>CPU</h3><span class="hint">${fmtPct(t.cpu)}</span></div>${chart(pts, [{ key: 'cpu' }], { floor: 100, fmt: (v) => `${Math.round(v)} %` })}</div>
         <div class="card"><div class="chart-head"><h3>Mémoire</h3><span class="hint">${fmtBytes(t.mem)}</span></div>${chart(pts, [{ key: 'mem' }], { max: memMax, bytes: true, fmt: fmtBytes })}</div>
-        <div class="card"><div class="chart-head"><h3>Joueurs</h3><span class="hint">${t.players ?? '—'}</span></div>${chart(pts, [{ key: 'players' }], { floor: 4, integer: true, max: t.max_players || null })}</div>
         <div class="card"><div class="chart-head"><h3>Réseau</h3><span class="hint">↓ ${fmtRate(t.rx_rate)} · ↑ ${fmtRate(t.tx_rate)}</span></div>${chart(pts, [{ key: 'rx_rate' }, { key: 'tx_rate', cls: 'line2' }], { floor: 1024, bytes: true, fmt: fmtRate })}</div>
+        <div class="card"><div class="chart-head"><h3>Joueurs</h3><span class="hint">${t.players ?? '—'}</span></div>${chart(pts, [{ key: 'players' }], { floor: 4, integer: true, max: t.max_players || null })}</div>
       </div>
       <p class="hint" style="margin-top:14px">Historique des 10 dernières minutes, mesuré toutes les 5 s. Réseau : trait noir = reçu, gris = envoyé.</p>`;
   } else if (S.tab === 'console') {
@@ -1617,6 +1620,7 @@ document.addEventListener('submit', async (e) => {
   const command = input.value.trim().replace(/^\S+/, (w) => w.toLowerCase());
   if (!command) return;
   input.value = '';
+  consoleSent(command);
   try {
     const { output } = await api(`/servers/${encodeURIComponent(S.sel)}/command`, { method: 'POST', body: { command } });
     $('#cmd-out').textContent = `> ${command}\n${cleanLog(output) || '(aucune réponse)'}`;

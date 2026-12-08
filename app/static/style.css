@@ -280,6 +280,18 @@ button.fs-name:hover span { text-decoration: underline; }
 .cmd { display: flex; gap: 10px; margin-top: 12px; }
 .cmd input { flex: 1; padding: 10px 14px; border-radius: 99px; border: 1px solid var(--line); background: #fff; outline: none; font-family: var(--mono); }
 .cmd input:focus { border-color: var(--ink); }
+.cmd-field { position: relative; flex: 1; display: flex; }
+.cmd-field input { flex: 1; }
+.cmd-suggest {
+  position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); max-height: 260px; overflow-y: auto; z-index: 6;
+  background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 4px; box-shadow: 0 14px 34px -14px rgba(40,30,10,.35);
+}
+.cmd-suggest[hidden] { display: none; }
+.cmd-item { display: flex; justify-content: space-between; gap: 14px; padding: 6px 10px; border-radius: 8px; cursor: pointer; font-size: 13.5px; }
+.cmd-item:hover, .cmd-item.on { background: var(--hover); }
+.cmd-item .hint { font-family: var(--mono); font-size: 12px; text-align: right; }
+.cmd-usage { margin-top: 6px; min-height: 18px; font-size: 13px; }
+.cmd-usage b { color: var(--ink); }
 .cmd-out { font: 12.5px var(--mono); color: var(--muted); margin-top: 8px; white-space: pre-wrap; }
 
 /* ---------- fenêtre de profil ---------- */
